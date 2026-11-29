@@ -5,7 +5,7 @@ var defaults = {
     intensity: 100, speed: 100, motion: true, left: 244, right: 302, compact: false,
     ctx: true, stateReactive: true, aura: 100, strata: true, signatures: true,
     interactive: true, turbulence: 100, transfers: true, contextPhysics: true,
-    magnetic: true, magnet: 85, choreography: true, semanticChoreography: true, aureaComposition: false, smartComposition: false, sculptedAnatomy: false, temporalDesign: false, materialDesign: false, spatialMorph: false, luxOptics: false, harmonia: false, renderer: "auto", bloom: 95,
+    magnetic: true, magnet: 85, choreography: true, renderer: "auto", bloom: 95,
     optics: 85, depth: 85, fluid: 70, caustics: 75, core3d: true, neural: true,
     adaptive: "auto", routing: 85, morph: 75, membrane: 85, graphShare: 43,
     topology: "adaptive", attention: 85, memory: 90, emissive: 85, plasticity: 90,
@@ -62,40 +62,13 @@ var sections = [
     { key: "behavior", ru: "Поведение", en: "Behavior",
       keys: ["intensity", "speed", "turbulence", "magnet", "motion", "stateReactive",
           "strata", "signatures", "interactive", "transfers", "contextPhysics",
-          "magnetic", "choreography", "semanticChoreography", "aureaComposition", "smartComposition", "sculptedAnatomy", "temporalDesign", "materialDesign", "spatialMorph", "luxOptics", "harmonia", "readingCalm"] },
+          "magnetic", "choreography", "readingCalm"] },
     { key: "workspace", ru: "Пресеты", en: "Presets", keys: [] },
     { key: "system", ru: "Диагностика", en: "System",
       keys: ["quality", "adaptive", "renderer", "frameBudget", "core3d", "neural"] }
 ]
 
 var builtPresets = [
-    { name: "Forma · Adaptive Atelier", values: { aureaComposition:true, smartComposition:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Aurea · Living Architecture", values: { aureaComposition:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Anima · Sculpted Intelligence", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Tempo · Living Sequence", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Materia · Optical Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Harmonia · Unified Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, luxOptics:true, harmonia:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Lux · Spectral Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, luxOptics:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Morphos · Living Continuity", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Noesis · Semantic Aurora", values: { renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"immersive", adaptive:"auto", intensity:105, flowWidth:145, curvature:108, fiberSilk:118, silkFolds:112, bloom:108, resonance:110, branching:120, readingCalm:105, quality:"balanced" } },
-    { name: "Genesis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Genesis Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Apotheosis Aurora", values: { renderer: "auto", spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 105, flowWidth: 160, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Apotheosis Prism", values: { renderer: "auto", spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 105, flowWidth: 160, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Hyperion Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 155, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 110, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Hyperion Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 155, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 110, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Singularity Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 125, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Singularity Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 125, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Quantum Native Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 105, branching: 125, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Quantum Native Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 105, branching: 125, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
-    { name: "Luminous Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 110, branching: 125, microstructure: 110, reflection: 110, tessellation: 100, quality: "balanced" } },
-    { name: "Luminous Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 110, branching: 125, microstructure: 110, reflection: 110, tessellation: 100, quality: "balanced" } },
-    { name: "Living Optics Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 100, branching: 125, microstructure: 110, reflection: 110, tessellation: 100, quality: "balanced" } },
-    { name: "Living Optics Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 100, branching: 125, microstructure: 110, reflection: 110, tessellation: 100, quality: "balanced" } },
-    { name: "Photonic Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 100, bloom: 95, tessellation: 100, glassDepth: 120, quality: "balanced" } },
-    { name: "Photonic Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 100, bloom: 95, tessellation: 100, glassDepth: 120, quality: "balanced" } },
-    { name: "Jubilee Native Signature", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 110, silkFolds: 90, bloom: 95, tessellation: 100, glassDepth: 120, quality: "balanced" } },
-    { name: "Jubilee Native Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 140, curvature: 105, flowDensity: 100, fiberSilk: 110, silkFolds: 90, bloom: 95, tessellation: 100, glassDepth: 120, quality: "balanced" } },
     { name: "Jubilee Living", values: { spectrum: "symbiotic", palette: "aurora", profile: "living", adaptive: "auto", intensity: 100, speed: 100, tessellation: 100, flowWidth: 128, quality: "balanced", silkFolds: 85 } },
     { name: "Jubilee Prism", values: { palette: "prism", spectrum: "kinetic", profile: "immersive", adaptive: "auto", intensity: 110, speed: 100, tessellation: 85, flowWidth: 140, quality: "high", silkFolds: 100 } },
     { name: "Jubilee Focus", values: { spectrum: "symbiotic", palette: "aurora", profile: "focus", adaptive: "calm", intensity: 60, speed: 65, tessellation: 100, quality: "eco", silkFolds: 20, readingCalm: 120 } },
@@ -135,7 +108,7 @@ function optionValues(key) {
         profile: ["living", "immersive", "focus"],
         quality: ["eco", "balanced", "high"],
         adaptive: ["auto", "calm", "off"],
-        renderer: ["auto", "reference-canvas", "qml", "canvas", "native"],
+        renderer: ["auto", "canvas"],
         topology: ["adaptive", "ring", "star"],
         palette: ["native", "aurora", "solar", "prism", "custom"]
     }
@@ -152,55 +125,4 @@ function paletteFor(settings) {
             return String(config[colorKey] || defaults[colorKey])
         })
     return palettes[key] || palettes.aurora
-}
-
-
-// A portable profile is data, never QML/JavaScript. Drop unknown fields,
-// validate each known field and preserve explicitly chosen layout/motion.
-function sanitizeVisual(values) {
-    const input = values && typeof values === "object" && !Array.isArray(values) ? values : ({})
-    const result = Object.assign({}, defaults)
-    for (const key of Object.keys(defaults)) {
-        if (!Object.prototype.hasOwnProperty.call(input, key)) continue
-        const value = input[key]
-        if (typeof defaults[key] === "boolean") {
-            if (typeof value === "boolean") result[key] = value
-        } else if (typeof defaults[key] === "number") {
-            const limit = ranges[key] || ({left:[180,420],right:[240,480]})[key]
-            if (typeof value === "number" && Number.isFinite(value) && limit)
-                result[key] = Math.max(limit[0], Math.min(limit[1], value))
-        } else if (/^color[A-E]$/.test(key)) {
-            if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value)) result[key] = value
-        } else if (optionValues(key).indexOf(value) >= 0) {
-            result[key] = value
-        }
-    }
-    return result
-}
-
-function applyProfile(current, profile) {
-    const next = Object.assign({}, defaults, profile || ({}))
-    const previous = sanitizeVisual(current)
-    const preserve = ["theme", "motion", "semanticChoreography", "left", "right", "compact", "ctx", "graphShare"]
-    for (const key of preserve) next[key] = previous[key]
-    return sanitizeVisual(next)
-}
-
-function visualSnapshot(values) {
-    const source = sanitizeVisual(values)
-    const result = ({})
-    for (const key of visualKeys) result[key] = source[key]
-    return result
-}
-
-function decodeProfile(text) {
-    if (typeof text !== "string" || text.length > 65536) return null
-    try {
-        const item = JSON.parse(text)
-        if (!item || item.schema !== "gigaforge.visual-preset" || item.version !== 1
-                || typeof item.name !== "string" || !item.name.trim()
-                || !item.values || typeof item.values !== "object" || Array.isArray(item.values)) return null
-        if (!visualKeys.some(function(key) { return Object.prototype.hasOwnProperty.call(item.values, key) })) return null
-        return {name: item.name.trim().slice(0, 80), values: visualSnapshot(item.values)}
-    } catch (error) { return null }
 }

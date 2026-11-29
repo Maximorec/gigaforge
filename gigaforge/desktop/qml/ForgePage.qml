@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "photonic/tempo.js" as Tempo
 
 Item {
     id: root
@@ -11,108 +10,33 @@ Item {
     readonly property color ocean: root.host.ocean
     readonly property color mint: root.host.mint
     readonly property string activeWorkspaceTab: root.host.activeWorkspaceTab
-    readonly property var transcriptScope: Tempo.scope(root.host.chatTranscriptEvents)
-    readonly property int latestTaskReportIndex: transcriptScope.report
-    readonly property int arrivalRevision: bridge.tempoReportRevision
-    readonly property int taskRevision: bridge.tempoTaskRevision
-    readonly property string sessionIdentity: bridge.projectPath + "|" + bridge.activeSessionId
-    readonly property string chatTitle: {
-        if (bridge.mode !== "chat" || !bridge.activeSessionId) return ""
-        const row = bridge.chatSessions.find(chat => chat.id === bridge.activeSessionId)
-        return row ? row.title : ""
-    }
-    property bool tempoReady: false
-    property bool resultArrivalPending: false
-    property real arrivalAccent: 0
-    function clearArrival() {
-        resultArrivalPending = false
-        if (arrivalFade) arrivalFade.stop()
-        arrivalAccent = 0
-    }
-    onTaskRevisionChanged: clearArrival()
-    onSessionIdentityChanged: {
-        clearArrival()
-        if (findBar && findBar.opened) closeFind(false)
-    }
-    onArrivalRevisionChanged: {
-        // The bridge only increments on a live completion event, not history
-        // restoration or scrolling. It is independent of the 250-row buffer.
-        if (!tempoReady || !root.host.temporalDesign || !visible) return
-        resultArrivalPending = !transcript.followTail
-        if (root.host.tempoMotion) arrivalFade.restart()
-    }
-    NumberAnimation {
-        id: arrivalFade
-        target: root; property: "arrivalAccent"; from: 1; to: 0; duration: 720
-        easing.type: Easing.OutCubic
-    }
-    Connections {
-        target: root.host
-        function onTempoMotionChanged() { if (!root.host.tempoMotion) { arrivalFade.stop(); root.arrivalAccent = 0 } }
-        function onTemporalDesignChanged() { if (!root.host.temporalDesign) root.clearArrival() }
+    readonly property int latestTaskReportIndex: {
+        const rows = root.host && root.host.chatTranscriptEvents
+            ? root.host.chatTranscriptEvents : []
+        for (let index = rows.length - 1; index >= 0; index--) {
+            const row = rows[index] || ({})
+            if (row.kind === "say" && root.host.isTaskReport(row.data || ({})))
+                return index
+        }
+        return -1
     }
     readonly property var latestTaskReportData: latestTaskReportIndex >= 0
         ? ((root.host.chatTranscriptEvents[latestTaskReportIndex] || {}).data || ({})) : ({})
-    readonly property bool hasTaskArtifacts: (latestTaskReportData.files || []).length > 0 || (root.host.contextTaskArtifacts || []).length > 0
+    readonly property bool hasTaskArtifacts: (latestTaskReportData.files || []).length > 0
     readonly property real networkPanelMinimumWorkspaceWidth:
         ((bridge.mode === "chat" ? 300 : 390) + 12 + 24) * root.host.densityScale
             + (bridge.mode === "chat" ? 260 : 340)
     readonly property real headerCoreSize: Math.round(
         Math.max(52, Math.min(96, root.width * 0.105)) * root.host.densityScale
     )
-    readonly property bool readingTranscript: visible && transcript.visible && (transcript.moving || transcriptBar.pressed || (!transcript.followTail && !transcript.atYEnd))
     signal projectFolderRequested()
 
-    readonly property bool canFind: visible && bridge.mode === "chat" && !bridge.running && transcript.count > 0
-    property Item findReturnFocus: null
-    property var findAnchor: null
-    onCanFindChanged: if (!canFind && findBar && findBar.opened) closeFind(false)
-
-    function openFind() {
-        if (!canFind) return
-        if (!findBar.opened) {
-            transcript.cancelFlick()
-            const y = transcript.contentY
-            let row = transcript.indexAt(1, y + 1)
-            if (row < 0) row = transcript.indexAt(1, y + transcript.spacing + 1)
-            const item = transcript.itemAtIndex(row)
-            findAnchor = { row: row, offset: item ? y - item.y : 0,
-                           follow: transcript.followTail && transcript.atYEnd, session: sessionIdentity }
-            findReturnFocus = root.host.activeFocusItem
-            transcript.followTail = false
-        }
-        findBar.open()
-    }
-
-    function closeFind(restore) {
-        const anchor = findAnchor
-        const previous = findReturnFocus
-        findAnchor = null
-        findReturnFocus = null
-        findBar.reset()
-        transcript.followTail = !restore || anchor.follow
-        if (!restore) return
-        if (previous && previous.visible && previous.enabled) previous.forceActiveFocus(Qt.ShortcutFocusReason)
-        else findButton.forceActiveFocus(Qt.ShortcutFocusReason)
-        if (anchor.follow) scrollToLatest()
-        else if (anchor.row >= 0) Qt.callLater(function() {
-            if (findBar.opened || sessionIdentity !== anchor.session || anchor.row >= transcript.count) return
-            transcript.forceLayout()
-            transcript.positionViewAtIndex(anchor.row, ListView.Beginning)
-            const item = transcript.itemAtIndex(anchor.row)
-            if (item) transcript.place(item.y + anchor.offset)
-        })
-    }
-
     function scrollToLatest() {
-        resultArrivalPending = false
         transcript.followTail = true
         Qt.callLater(function() {
-            if (!transcript.followTail) return
             if (transcript.count > 0)
                 transcript.positionViewAtEnd()
             Qt.callLater(function() {
-                if (!transcript.followTail) return
                 const origin = Number(transcript.originY) || 0
                 const end = origin + transcript.contentHeight - transcript.height
                 transcript.contentY = Math.max(origin, end)
@@ -139,7 +63,6 @@ Item {
             else
                 root.host.navigateTo("files", false)
         } else if (key === "results") {
-            root.resultArrivalPending = false
             root.host.activeWorkspaceTab = "results"
             root.host.navigateTo("forge", false)
             if (root.latestTaskReportIndex < 0) {
@@ -194,25 +117,13 @@ Item {
     }
     GlassCard {
         anchors.fill: parent
-        surface: themeTokens.jubileeTheme ? "#48091A27" : "transparent"
         inset: bridge.mode === "chat" ? 16 : 6
         ColumnLayout {
             anchors.fill: parent
             spacing: (bridge.mode === "chat" ? 10 : 6) * root.host.densityScale
-            TranscriptFind {
-                id: findBar
-                events: root.host.chatTranscriptEvents
-                language: root.host.lang
-                textScale: root.host.textScale
-                tokens: themeTokens
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(root.headerCoreSize, implicitHeight)
-                onDismiss: root.closeFind(true)
-                onReveal: transcript.revealMatch()
-            }
             RowLayout {
                 objectName: "forgeConversationHeader"
-                visible: bridge.mode === "chat" && !findBar.opened
+                visible: bridge.mode === "chat"
                 Layout.fillWidth: true
                 spacing: 9 * root.host.densityScale
                 LivingCore {
@@ -221,10 +132,9 @@ Item {
                     Layout.preferredHeight: root.headerCoreSize
                     active: root.host.activePage === "forge"
                     energy: root.host.organismEnergy
-                    visualEmphasis: root.host.coreEmphasis("chat")
                     organismState: root.host.organismState
-                    motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
-                    accent: root.host.coreAccent
+                    motionEnabled: bridge.motionEnabled
+                    accent: root.host.organismAccent
                     secondary: root.host.organismSecondary
                     Accessible.name: root.host.tr("GigaCore · ", "GigaCore · ")
                         + root.host.organismStateLabel
@@ -273,11 +183,9 @@ Item {
                         }
                     }
                     Text {
-                        objectName: "conversationTitle"
-                        textFormat: Text.PlainText
                         text: bridge.running ? root.host.displayStatusText
                             : bridge.mode === "chat"
-                                ? root.chatTitle || root.host.tr("История проекта и новый диалог", "Project history and new conversations")
+                                ? root.host.tr("История проекта и новый диалог", "Project history and new conversations")
                                 : bridge.mode === "agent"
                                     ? root.host.tr("Один проверяемый цикл разработки", "One verifiable development cycle")
                                     : root.host.tr("Цикл продолжается до подтверждённого результата", "The loop continues to a verified outcome")
@@ -296,68 +204,6 @@ Item {
         : root.host.tr("Always allow · автоприменение", "Always allow · apply edits")
                     color: inkSoft
                     font.pixelSize: Math.round(9.5 * root.host.textScale) }
-                Button {
-                    objectName: "tempoNewResultButton"
-                    visible: root.host.temporalDesign && root.resultArrivalPending && root.latestTaskReportIndex >= 0
-                    Layout.preferredHeight: 30 * root.host.densityScale
-                    text: root.width < 600 ? "◇" : root.host.tr("Новый результат", "New result")
-                    Accessible.name: root.host.tr("Новый результат", "New result")
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
-                    onClicked: root.activateWorkspaceTab("results")
-                    background: Rectangle {
-                        radius: themeTokens.radiusPill
-                        color: parent.hovered ? themeTokens.mintTint : themeTokens.surface2
-                        border.color: parent.activeFocus ? themeTokens.aqua : themeTokens.lineStrong
-                    }
-                    contentItem: Text {
-                        text: parent.text
-                        color: themeTokens.ink
-                        font.family: themeTokens.text
-                        font.pixelSize: Math.round(9 * root.host.textScale)
-                        verticalAlignment: Text.AlignVCenter
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                }
-                Button {
-                    id: findButton
-                    objectName: "openTranscriptFind"
-                    visible: root.canFind
-                    Layout.preferredWidth: root.width < 600 ? 34 : 92
-                    Layout.preferredHeight: 34
-                    padding: 0
-                    Accessible.name: root.host.tr("Найти в чате", "Find in chat") + " · Ctrl+F"
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
-                    onClicked: root.openFind()
-                    background: Rectangle {
-                        radius: themeTokens.radiusControl
-                        color: findButton.hovered ? themeTokens.primaryTint : themeTokens.surface2
-                        border.width: findButton.visualFocus ? 2 : 1
-                        border.color: findButton.visualFocus ? themeTokens.primaryInk : themeTokens.controlLine
-                    }
-                    contentItem: Item {
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 4
-                            SmartIcon {
-                                width: 24
-                                height: 24
-                                kind: "search"
-                                accent: themeTokens.primaryInk
-                                ring: "transparent"
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: root.width >= 600
-                                text: "Ctrl+F"
-                                font.family: themeTokens.mono
-                                font.pixelSize: 11
-                                color: themeTokens.ink2
-                            }
-                        }
-                    }
-                }
                 Button {
                     objectName: "headerScrollToLatestButton"
                     visible: transcript.count > 0 && !transcript.atYEnd
@@ -395,16 +241,9 @@ Item {
                 Layout.preferredHeight: visible ? 30 * root.host.densityScale : 0
                 host: root.host
             }
-            Rectangle {
-                Layout.fillWidth: true
+            Rectangle { Layout.fillWidth: true
                 height: 1
-                color: themeTokens.rule
-                Rectangle {
-                    anchors.fill: parent
-                    color: themeTokens.aqua
-                    opacity: root.host.temporalDesign ? root.arrivalAccent : 0
-                }
-            }
+                color: themeTokens.rule }
             SplitView {
                 id: taskWorkspaceBody
                 objectName: "forgeTaskSplit"
@@ -414,7 +253,7 @@ Item {
                 spacing: 4 * root.host.densityScale
                 handle: Rectangle {
                     objectName: "forgeTaskSplitHandle"
-                    implicitWidth: root.host.aureaComposition ? root.host.compositionRhythm.gap : 8 * root.host.densityScale
+                    implicitWidth: 8 * root.host.densityScale
                     implicitHeight: 28 * root.host.densityScale
                     radius: width / 2
                     color: "transparent"
@@ -450,60 +289,24 @@ Item {
                         inset: 0
                         glass: true
                         glassTint: themeTokens.aquaTint
-                        compositionRole: "chat"
                     }
 
                     ListView {
                 id: transcript
                 objectName: "chatTranscript"
                 anchors.fill: parent
-                anchors.margins: root.host.aureaComposition ? root.host.compositionRhythm.inset : 10 * root.host.densityScale
+                anchors.margins: 10 * root.host.densityScale
                 clip: true
-                spacing: root.host.aureaComposition ? root.host.compositionRhythm.gap : 9 * root.host.densityScale
+                spacing: 9 * root.host.densityScale
                 model: root.host.chatTranscriptEvents
                 boundsBehavior: Flickable.StopAtBounds
                 property bool followTail: true
-                function place(y) {
-                    const last = originY + Math.max(0, contentHeight - height)
-                    contentY = Math.max(originY, Math.min(last, y))
-                }
-                function revealMatch() {
-                    if (!findBar.opened || !findBar.hit) return
-                    positionViewAtIndex(findBar.hit.row, ListView.Beginning)
-                    // Delegates may not exist until the jump. Resolve the
-                    // current hit on the next layout, never a captured row.
-                    Qt.callLater(transcript.centerMatch)
-                }
-                function centerMatch() {
-                    if (!findBar.opened || !findBar.hit) return
-                    forceLayout()
-                    const item = itemAtIndex(findBar.hit.row)
-                    if (item) item.centerSelection()
-                }
-                onWidthChanged: if (findBar.opened) Qt.callLater(transcript.revealMatch)
-                onHeightChanged: if (findBar.opened) Qt.callLater(transcript.revealMatch)
-                onMovementStarted: if (root.host.smartComposition || root.host.temporalDesign) followTail = false
-                onMovementEnded: { followTail = !findBar.opened && atYEnd; if (followTail) root.resultArrivalPending = false }
+                onMovementEnded: followTail = atYEnd
                 onCountChanged: if (followTail) root.scrollToLatest()
-                ScrollBar.vertical: ScrollBar {
-                    id: transcriptBar
-                    policy: ScrollBar.AsNeeded
-                    onPressedChanged: if (root.host.smartComposition || root.host.temporalDesign) transcript.followTail = !pressed && transcript.atYEnd
-                }
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 delegate: Item {
                     id: messageRow
                     required property var modelData
-                    required property int index
-                    readonly property bool isMatch: !!findBar.hit && findBar.hit.row === index
-
-                    function centerSelection() {
-                        const editor = selectedBody.item
-                        if (!isMatch || !editor) return
-                        editor.select(findBar.hit.start, findBar.hit.end)
-                        const glyph = editor.positionToRectangle(findBar.hit.start)
-                        const point = editor.mapToItem(transcript.contentItem, glyph.x, glyph.y)
-                        transcript.place(point.y - (transcript.height - glyph.height) / 2)
-                    }
                     property bool fromUser: (modelData.data || {}).role === "user"
                     property bool toolGroup: modelData.kind === "toolGroup"
                     property bool activityMetaOnly: toolGroup && modelData.activityMetaOnly === true
@@ -519,9 +322,8 @@ Item {
                     height: toolGroup
                         ? actionContent.height + 6 : messageBubble.height + 6
                     Behavior on height {
-                        enabled: !findBar.opened
                         NumberAnimation {
-                            duration: bridge.motionEnabled && (!root.host.temporalDesign || (root.host.tempoMotion && transcript.followTail)) ? 170 : 0
+                            duration: bridge.motionEnabled ? 170 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -574,7 +376,7 @@ Item {
                             Text {
                                 id: bodyText
                                 font.family: themeTokens.text
-                                visible: !messageRow.isMatch && !!modelData.text
+                                visible: !!modelData.text
                                          && modelData.kind !== "snapshot"
                                          && modelData.kind !== "step"
                                          && modelData.kind !== "tool"
@@ -582,47 +384,11 @@ Item {
                                 text: String(modelData.text || "")
                                 color: modelData.kind === "error" ? themeTokens.fail
                                      : messageRow.fromUser ? ink : inkSoft
-                                font.pixelSize: Math.round((root.host.materialDesign ? 13 : root.host.temporalDesign ? 12 : messageRow.fromUser ? 11.5 : 11) * root.host.textScale)
-                                lineHeight: root.host.materialDesign ? 1.32 : root.host.temporalDesign ? 1.24 : 1.0
-                                lineHeightMode: Text.ProportionalHeight
+                                font.pixelSize: Math.round((messageRow.fromUser ? 11.5 : 11) * root.host.textScale)
                                 font.bold: messageRow.fromUser
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
-                            }
-                            // Only the active hit needs a selectable document.
-                            // Keep message data plain, including strings like
-                            // "<b>" or "&", and never mutate the original Text.
-                            Loader {
-                                id: selectedBody
-                                active: messageRow.isMatch
-                                visible: active
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                // A user may scroll off this row and back. Restore
-                                // the highlight without hijacking their scroll.
-                                onLoaded: if (findBar.hit) item.select(findBar.hit.start, findBar.hit.end)
-                                sourceComponent: TextEdit {
-                                    objectName: "transcriptMatchText"
-                                    readOnly: true
-                                    activeFocusOnPress: false
-                                    activeFocusOnTab: false
-                                    persistentSelection: true
-                                    textFormat: TextEdit.PlainText
-                                    wrapMode: TextEdit.Wrap
-                                    text: bodyText.text
-                                    font: bodyText.font
-                                    color: bodyText.color
-                                    selectionColor: themeTokens.primaryInk
-                                    selectedTextColor: themeTokens.actionInk
-                                }
-                            }
-                            Button {
-                                visible: modelData.kind === "say" && bodyText.text.trim().length > 0 && bodyText.text.length <= 6000
-                                enabled: !bridge.running
-                                text: root.host.tr("В SYNAPSE", "Use in SYNAPSE")
-                                Accessible.name: root.host.tr("Использовать ответ как цитату новой задачи", "Use the answer as a quoted draft reference")
-                                onClicked: root.host.openSynapseAnswer(bodyText.text)
                             }
                             Flow {
                                 id: sentAttachmentsFlow
@@ -674,16 +440,6 @@ Item {
                                 host: root.host
                                 reportData: messageRow.eventData
                                 reportId: String(messageRow.modelData.reportId || "")
-                                arrivalEmphasis: root.host.temporalDesign && root.latestTaskReportIndex >= 0
-                                    && reportId === String((root.host.chatTranscriptEvents[root.latestTaskReportIndex] || {}).reportId || "")
-                                    ? root.arrivalAccent : 0
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                visible: ["completed", "no_results", "failed", "unavailable"].includes(String(messageRow.eventData.search_status || ""))
-                                text: ({completed:root.host.tr("Веб-поиск выполнен", "Web search completed"),no_results:root.host.tr("Веб-поиск: нет результатов", "Web search: no results"),failed:root.host.tr("Веб-поиск не подтверждён", "Web search not confirmed"),unavailable:root.host.tr("Веб-поиск недоступен", "Web search unavailable")})[messageRow.eventData.search_status] || ""
-                                color: root.inkSoft; font.pixelSize: 11; wrapMode: Text.Wrap
-                                textFormat: Text.PlainText
                             }
                             Flow {
                                 visible: messageRow.sources.length > 0
@@ -930,7 +686,7 @@ Item {
                                 accent: themeTokens.aqua
                                 secondary: themeTokens.cobalt
                                 active: bridge.motionEnabled
-                                motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
+                                motionEnabled: bridge.motionEnabled
                             }
                         }
                         ColumnLayout {
@@ -1182,12 +938,8 @@ Item {
                     objectName: "forgeAgentNetwork"
                     host: root.host
                     showConfiguredAgentsWhenIdle: bridge.mode === "chat"
-                    // In a short or focused conversation, give the transcript
-                    // the full pane instead of squeezing in an idle diagram.
                     visible: root.width >= root.networkPanelMinimumWorkspaceWidth
-                        && (bridge.mode === "chat"
-                            ? bridge.running || (!root.host.focusWorkspace && taskWorkspaceBody.height >= 320 * root.host.densityScale)
-                            : bridge.agentNetworkPanelVisible)
+                        && (bridge.mode === "chat" || bridge.agentNetworkPanelVisible)
                     SplitView.preferredWidth: visible
                         ? Math.min(bridge.agentNetworkPanelWidth,
                             Math.max(bridge.mode === "chat" ? 260 : 340,
@@ -1231,8 +983,5 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        tempoReady = true
-        Qt.callLater(root.syncAgentNetworkPanelOrder)
-    }
+    Component.onCompleted: Qt.callLater(root.syncAgentNetworkPanelOrder)
 }

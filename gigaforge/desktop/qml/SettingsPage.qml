@@ -7,6 +7,7 @@ Item {
     property var host
     property var visualSettings: ({})
     property alias credentialInput: credential
+    signal visualSettingsEdited(var values)
 
     function focusConnection() {
         if (!visible || root.host.navigationModal) return

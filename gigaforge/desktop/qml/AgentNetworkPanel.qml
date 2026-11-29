@@ -1,9 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Window
-import "photonic/composition.js" as Composition
-import "photonic/anatomy.js" as Anatomy
 
 Item {
     id: root
@@ -12,33 +9,9 @@ Item {
     property var host
     property string activeView: "graph"
     property string selectedAgentName: ""
-    readonly property bool flowMotion: bridge.motionEnabled && host
-        && host.jubileeVisualSettings.motion !== false
-        && (!Window.window || Window.window.active)
-    readonly property real flowPhase: flowMotion && host ? host.jubileeFieldPhase * 0.13 : 0
-    readonly property var lifecycleMarks: bridge.jubileeActivity || []
-    function markFor(name, now) {
-        if (!host || host.jubileeVisualSettings.transfers === false
-                || host.jubileeVisualSettings.neural === false) return null
-        for (let i = 0; i < lifecycleMarks.length; i++) {
-            const mark = lifecycleMarks[i]
-            const age = now - Number(mark.timestamp)
-            if (mark.name === name && age >= 0 && age < 1500)
-                return { progress: flowMotion ? Math.min(1, age / 1050) : 0.85,
-                    alpha: Math.min(1, (1500-age)/350), direction: mark.direction, failed: mark.failed }
-        }
-        return null
-    }
-    function hasRecentMark() {
-        const now = Date.now()
-        return lifecycleMarks.some(function(mark) {
-            return now >= mark.timestamp && now - mark.timestamp < 1500
-        })
-    }
+    property real flowPhase: 0
     property bool showConfiguredAgentsWhenIdle: false
 
-    readonly property bool sculpted: !!host && host.sculptedAnatomy === true
-    readonly property bool aurea: !!host && host.aureaComposition === true
     readonly property real densityScale: host ? host.densityScale : 1.0
     readonly property var participants: host ? host.contextActiveAgents : []
     readonly property var graphParticipants: root.showConfiguredAgentsWhenIdle
@@ -90,10 +63,6 @@ Item {
     function tr(ru, en) { return bridge.language === "en" ? en : ru }
 
     function pointFor(index, count, areaWidth, areaHeight) {
-        if (root.aurea) {
-            const p = Composition.graphPlan(areaWidth, areaHeight, count, root.densityScale).positions[index]
-            if (p) return Qt.point(p[0],p[1])
-        }
         let slot
         if (count <= 1) {
             slot = [0.50, 0.17]
@@ -123,9 +92,8 @@ Item {
 
     GlassCard {
         anchors.fill: parent
-        inset: root.aurea ? root.host.compositionRhythm.gap : 13
+        inset: 13
         glass: true
-        compositionRole: "graph"
         glassTint: tokens.aquaTint
 
         ColumnLayout {
@@ -133,7 +101,6 @@ Item {
             spacing: 9 * root.densityScale
 
             RowLayout {
-                objectName: "agentNetworkHeader"
                 Layout.fillWidth: true
                 spacing: 8 * root.densityScale
                 SmartIcon {
@@ -288,7 +255,6 @@ Item {
 
             Item {
                 id: networkArea
-                readonly property var compositionPlan: Composition.graphPlan(width,height,Math.min(root.graphParticipants.length,6),root.densityScale)
                 objectName: "agentNetworkGraph"
                 visible: root.activeView === "graph"
                 Layout.fillWidth: true
@@ -298,7 +264,6 @@ Item {
 
                 Canvas {
                     id: networkLinks
-                    visible: !root.host || !root.host.photonicReferenceActive
                     anchors.fill: parent
                     onPaint: {
                         const ctx = getContext("2d")
@@ -339,7 +304,6 @@ Item {
                             ctx.fill()
                         }
 
-                        const now = Date.now()
                         for (let index = 0; index < root.graphParticipants.length && index < 6; index++) {
                             const agent = root.graphParticipants[index] || ({})
                             const point = root.pointFor(index, Math.min(root.graphParticipants.length, 6), width, height)
@@ -352,13 +316,10 @@ Item {
                             gradient.addColorStop(0, tokens.aqua.toString())
                             gradient.addColorStop(1, String(agent.statusColor || tokens.primary.toString()))
                             ctx.lineCap = "round"
-                            const mark = root.markFor(String(agent.name || ""), now)
-                            const energized = !!mark || (bridge.running && agent.status === "Работает")
-                            const strandCount = root.host.jubileeVisualSettings.quality === "eco" ? 3 : 7
-                            for (let strand = -strandCount; strand <= strandCount; strand++) {
+                            for (let strand = -1; strand <= 1; strand++) {
                                 const sway = Math.sin(root.flowPhase * Math.PI * 2
-                                    + index * 0.83 + strand * 0.72) * 3.2
-                                const lane = strand * 2.3 + sway
+                                    + index * 0.83 + strand * 0.72) * 2.2
+                                const lane = strand * 3.6 + sway
                                 const c1x = cx + deltaX * 0.28 + normalX * lane
                                 const c1y = cy + deltaY * 0.18 + normalY * lane
                                 const c2x = cx + deltaX * 0.78 + normalX * lane * 0.72
@@ -367,16 +328,12 @@ Item {
                                 ctx.moveTo(cx, cy)
                                 ctx.bezierCurveTo(c1x, c1y, c2x, c2y, point.x, point.y)
                                 ctx.strokeStyle = gradient
-                                const envelope = 1 - Math.abs(strand) / (strandCount + 1)
-                                ctx.globalAlpha = (energized ? 0.64 : 0.25) * envelope
-                                ctx.lineWidth = strand === 0 ? 1.25 : 0.62
+                                ctx.globalAlpha = strand === 0 ? 0.72 : 0.28
+                                ctx.lineWidth = strand === 0 ? 1.35 : 0.86
                                 ctx.stroke()
                             }
 
-                            // A marker acknowledges start/finish received from the live bridge;
-                            // its travel is a visual transition, not backend progress telemetry.
-                            if (!mark) continue
-                            const progress = mark.direction === "in" ? 1 - mark.progress : mark.progress
+                            const progress = (root.flowPhase + index * 0.173) % 1
                             const inverse = 1 - progress
                             const pulseX = inverse * inverse * inverse * cx
                                 + 3 * inverse * inverse * progress * (cx + deltaX * 0.28)
@@ -386,16 +343,16 @@ Item {
                                 + 3 * inverse * inverse * progress * (cy + deltaY * 0.18)
                                 + 3 * inverse * progress * progress * (cy + deltaY * 0.82)
                                 + progress * progress * progress * point.y
-                            ctx.globalAlpha = 0.42 * mark.alpha
+                            ctx.globalAlpha = 0.42
                             ctx.lineWidth = 1.1
                             ctx.beginPath()
                             ctx.arc(pulseX, pulseY, 7.2, 0, Math.PI * 2)
-                            ctx.strokeStyle = mark.failed ? "#ff7189" : String(agent.statusColor || tokens.aqua.toString())
+                            ctx.strokeStyle = String(agent.statusColor || tokens.aqua.toString())
                             ctx.stroke()
-                            ctx.globalAlpha = 0.92 * mark.alpha
+                            ctx.globalAlpha = 0.92
                             ctx.beginPath()
                             ctx.arc(pulseX, pulseY, 2.8, 0, Math.PI * 2)
-                            ctx.fillStyle = mark.failed ? "#ff7189" : String(agent.statusColor || tokens.aqua.toString())
+                            ctx.fillStyle = String(agent.statusColor || tokens.aqua.toString())
                             ctx.fill()
                             ctx.globalAlpha = 1
                         }
@@ -405,9 +362,7 @@ Item {
                     onHeightChanged: requestPaint()
                     Connections {
                         target: root
-                        function onGraphParticipantsChanged() { networkLinks.requestPaint() }
-                        function onLifecycleMarksChanged() { networkLinks.requestPaint(); if (root.hasRecentMark()) markExpiry.restart() }
-                        function onFlowMotionChanged() { networkLinks.requestPaint() }
+                        function onParticipantsChanged() { networkLinks.requestPaint() }
                         function onActiveViewChanged() { networkLinks.requestPaint() }
                     }
                     Connections {
@@ -420,34 +375,29 @@ Item {
                 Timer {
                     interval: 48
                     repeat: true
-                    running: networkLinks.visible && root.flowMotion && root.visible
+                    running: bridge.motionEnabled && root.visible
                         && root.activeView === "graph" && root.graphParticipants.length > 0
-                    onTriggered: networkLinks.requestPaint()
-                }
-                Timer {
-                    id: markExpiry
-                    interval: 1550
-                    repeat: false
-                    onTriggered: networkLinks.requestPaint()
+                    onTriggered: {
+                        root.flowPhase = (root.flowPhase + 0.018) % 1
+                        networkLinks.requestPaint()
+                    }
                 }
 
                 LivingCore {
                     id: networkCore
                     objectName: "agentNetworkCore"
                     anchors.centerIn: parent
-                    width: root.aurea ? networkArea.compositionPlan.coreSize : Math.min(118 * root.densityScale, parent.width * 0.28, parent.height * 0.38)
+                    width: Math.min(118 * root.densityScale, parent.width * 0.28, parent.height * 0.38)
                     height: width
                     visible: root.graphParticipants.length > 0
                     active: bridge.running || root.graphParticipants.length > 0
                     energy: root.host.organismEnergy
-                    visualEmphasis: root.host.coreEmphasis("graph")
                     organismState: root.host.organismState
-                    motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
-                    accent: root.host.coreAccent
+                    motionEnabled: bridge.motionEnabled
+                    accent: root.host.organismAccent
                     secondary: root.host.organismSecondary
                 }
                 Column {
-                    objectName: "agentNetworkCoreLabel"
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: parent.height * 0.5 + networkCore.height * 0.58
                     spacing: 1
@@ -461,7 +411,6 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                     }
                     Text {
-                        visible: !root.aurea || !networkArea.compositionPlan.compact
                         text: root.host.organismStateLabel
                         color: tokens.ink3
                         font.family: tokens.mono
@@ -475,14 +424,12 @@ Item {
                     delegate: Button {
                         required property var modelData
                         required property int index
-                        id: agentNode
-                        readonly property var identity: Anatomy.agentIdentity(modelData)
                         readonly property color agentAccent: modelData.statusColor || tokens.aqua
                         readonly property point point: root.pointFor(
                             index, Math.min(root.graphParticipants.length, 6), networkArea.width, networkArea.height)
                         objectName: "agentNetworkNode_" + index
-                        width: root.aurea ? networkArea.compositionPlan.nodeWidth : Math.min(164 * root.densityScale, Math.max(112 * root.densityScale, networkArea.width * 0.36))
-                        height: root.aurea ? networkArea.compositionPlan.nodeHeight : 45 * root.densityScale
+                        width: Math.min(164 * root.densityScale, Math.max(112 * root.densityScale, networkArea.width * 0.36))
+                        height: 45 * root.densityScale
                         x: Math.max(2, Math.min(networkArea.width - width - 2, point.x - width / 2))
                         y: Math.max(2, Math.min(networkArea.height - height - 2, point.y - height / 2))
                         Accessible.name: String(modelData.name || "Agent") + " · "
@@ -510,18 +457,11 @@ Item {
                                 Layout.preferredWidth: 25 * root.densityScale
                                 Layout.preferredHeight: 25 * root.densityScale
                                 radius: width / 2
-                                readonly property color identityColor: root.sculpted ? Qt.color(agentNode.identity.color) : agentNode.agentAccent
-                                color: Qt.rgba(identityColor.r, identityColor.g, identityColor.b, root.sculpted ? 0.13 : 0.15)
-                                border.color: identityColor
-                                AgentGlyph {
-                                    anchors.fill: parent
-                                    anchors.margins: 3
-                                    visible: root.sculpted
-                                    agent: agentNode.modelData
-                                }
+                                color: Qt.rgba(parent.parent.agentAccent.r,
+                                    parent.parent.agentAccent.g, parent.parent.agentAccent.b, 0.15)
+                                border.color: parent.parent.agentAccent
                                 Text {
                                     anchors.centerIn: parent
-                                    visible: !root.sculpted
                                     text: String(modelData.name || "?").slice(0, 1).toUpperCase()
                                     color: parent.parent.parent.agentAccent
                                     font.family: tokens.display
@@ -550,16 +490,7 @@ Item {
                                     Layout.fillWidth: true
                                 }
                             }
-                            AgentGlyph {
-                                visible: root.sculpted
-                                Layout.preferredWidth: 11 * root.densityScale
-                                Layout.preferredHeight: 11 * root.densityScale
-                                agent: agentNode.modelData
-                                statusMarker: true
-                                statusColor: agentNode.agentAccent
-                            }
                             Rectangle {
-                                visible: !root.sculpted
                                 Layout.preferredWidth: 5 * root.densityScale
                                 Layout.preferredHeight: 5 * root.densityScale
                                 radius: width / 2

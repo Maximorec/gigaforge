@@ -17,22 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .jubilee_activity import JubileeActivity
-from .tempo_activity import TempoActivity
-from .synapse_context import RunObservation, project_attachment, relative_attachment
-from .cognitio import WorkspaceLibrary
-from .opus import MissionBoard
-from .workflow_templates import catalog as workflow_catalog, validate_template
-from .orchestra import Orchestra, ExecutionTrace
-from .sapientia import discover, terms_for
-from .intellectus import project_view, artifact_preview, WorkspacePins
-from .universalis import LivingCanvas, record_preview
 from .qml_support import (
     _MAX_ATTACHMENTS,
-    _MAX_ATTACHMENT_BYTES,
-    _MAX_ATTACHMENT_CHARS,
-    _MAX_ATTACHMENT_CHARS_PER_FILE,
-    _TEXT_ATTACHMENT_SUFFIXES,
     _chat_history_date_group,
     _classify_workspace_intent,
     _compose_agent_profile_prompt,
@@ -272,10 +258,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         filesChanged = Signal()
         editorChanged = Signal()
         exploreSearchFinished = Signal(int, object)
-        sapientiaFinished = Signal(int, object)
-        sapientiaChanged = Signal()
-        intellectusPreviewFinished = Signal(int, object)
-        intellectusPreviewChanged = Signal()
         terminalChanged = Signal()
         eventReceived = Signal(object)
         runFinished = Signal(object)
@@ -295,7 +277,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._force_offline = bool(offline)
             self._mode = "chat"
             self._events: list[dict[str, Any]] = []
-            self._tempo_activity = TempoActivity()
             self._engines: dict[str, Any] = {}
             self._session_id = ""
             self._running = False
@@ -327,31 +308,12 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._credential_busy = False
             self._last_event: dict[str, Any] = {}
             self._agent_activity: dict[str, dict[str, str]] = {}
-            self._jubilee_activity = JubileeActivity()
             self._files: list[dict[str, str]] = []
             self._attached_files: list[str] = []
-            self._synapse_draft_pending = False
-            self._floating_draft_pending = False
-            self._synapse_scope_revision = 0
-            self._synapse_observation = RunObservation()
-            self._orchestra_live = None
-            self._orchestra_error = ""
             self._explore_query = ""
             self._explore_results: list[dict[str, Any]] = []
             self._explore_busy = False
             self._explore_generation = 0
-            self._sapientia_generation = 0
-            self._sapientia_busy = False
-            self._sapientia_result = {}
-            self._sapientia_cancel = threading.Event()
-            self._sapientia_root = ""
-            self.sapientiaFinished.connect(self._accept_sapientia)
-            self._preview_generation = 0
-            self._preview_busy = False
-            self._preview_root = ""
-            self._preview_cancelled = False
-            self._preview_result = {}
-            self.intellectusPreviewFinished.connect(self._accept_intellectus_preview)
             self._chat_sessions: list[dict[str, Any]] = []
             self._recent_projects: list[str] = []
             self._research_topics: list[dict[str, Any]] = []
@@ -413,7 +375,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def _page_name(view: str | None) -> str:
             aliases = {"forge": "forge", "chat": "forge", "workspace": "forge",
                        "explore": "explore", "orchestrate": "orchestrate", "files": "files",
-                       "agents": "agents", "monitoring": "monitoring", "settings": "settings", "intellectus": "intellectus"}
+                       "agents": "agents", "monitoring": "monitoring", "settings": "settings"}
             normalized = str(view or "").strip().lower()
             if not normalized:
                 return "forge"
@@ -485,8 +447,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         @Property(list, notify=stateChanged)
         def attachments(self) -> list[dict[str, str]]:
             return [
-                {"path": path, "name": Path(path).name,
-                 "relative": relative_attachment(Path(self.projectPath), path)}
+                {"path": path, "name": Path(path).name}
                 for path in self._attached_files
             ]
 
@@ -812,8 +773,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Slot(str)
         def attachFile(self, value: str) -> None:
-            if self._running:
-                return
             raw = str(value or "").strip()
             local_path = _QUrl(raw).toLocalFile() if raw else ""
             candidate = Path(local_path or raw).expanduser()
@@ -845,425 +804,8 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._status = f"Файл прикреплён: {path.name}"
             self.stateChanged.emit()
 
-        @Slot(result="QVariantMap")
-        def orchestraView(self):
-            return self._orchestra_view()
-
-        def _orchestra_view(self, include_board=True):
-            try:
-                live = self._orchestra_live
-                store = Orchestra(Path(self.projectPath))
-                active = live if live and live[0].key == store.key else None
-                view = (store.view if include_board else store.execution_view)(active[1] if active else '')
-                if active:
-                    for row in view['runs']:
-                        if row['id'] == active[1]:
-                            row['trace'] = active[2].snapshot()
-                            row['session'] = self._session_id
-                return {"ok": True, **view, "warning": self._orchestra_error}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(result="QVariantMap")
-        def intellectusPins(self):
-            try:
-                return {"ok": True, **WorkspacePins(Path(self.projectPath)).snapshot()}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(int, "QVariantList", result="QVariantMap")
-        def intellectusSavePins(self, revision, rows):
-            try:
-                return {"ok": True, **WorkspacePins(Path(self.projectPath)).save(revision, rows)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(result="QVariantMap")
-        def universalisCanvas(self):
-            try:
-                return {"ok": True, **LivingCanvas(Path(self.projectPath)).snapshot()}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, int, "QVariantList", result="QVariantMap")
-        def universalisSaveCanvas(self, project, revision, rows):
-            try:
-                return {"ok": True, **LivingCanvas(Path(self.projectPath)).save(project, revision, rows)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(result="QVariantMap")
-        def intellectusView(self):
-            return project_view(Path(self.projectPath), self._orchestra_view(False))
-
-        @Property(bool, notify=sapientiaChanged)
-        def sapientiaBusy(self):
-            return self._sapientia_busy
-
-        @Property("QVariantMap", notify=sapientiaChanged)
-        def sapientiaResult(self):
-            return self._sapientia_result if self._sapientia_root == self.projectPath else {}
-
-        @Slot()
-        def cancelSapientia(self):
-            self._sapientia_cancel.set()
-            self._sapientia_result = {}
-            self.sapientiaChanged.emit()
-
-        @Slot(str, str)
-        def searchSapientia(self, query, path_filter):
-            if self._closed or self._sapientia_busy:
-                return
-            self._sapientia_root = self.projectPath
-            try:
-                terms_for(query)
-            except ValueError as exc:
-                self._sapientia_result = {"error": str(exc)}
-                self.sapientiaChanged.emit()
-                return
-            self._sapientia_generation += 1
-            generation = self._sapientia_generation
-            self._sapientia_cancel = threading.Event()
-            cancel = self._sapientia_cancel
-            root, files, current = Path(self.projectPath), list(self._files), self._open_path
-            self._sapientia_busy = True
-            self._sapientia_result = {}
-            def search():
-                try:
-                    result = discover(root, files, query, path_filter, current=current, cancelled=cancel.is_set)
-                except Exception as exc:
-                    result = {"error": str(exc)[:240]}
-                try:
-                    self.sapientiaFinished.emit(generation, result)
-                except RuntimeError:
-                    pass
-            try:
-                threading.Thread(target=search, name="gigaforge-sapientia", daemon=True).start()
-            except RuntimeError as exc:
-                self._sapientia_busy = False
-                self._sapientia_result = {"error": str(exc)}
-            self.sapientiaChanged.emit()
-
-        @Slot(int, object)
-        def _accept_sapientia(self, generation, result):
-            if generation != self._sapientia_generation or self._closed:
-                return
-            self._sapientia_busy = False
-            if not self._sapientia_cancel.is_set() and self._sapientia_root == self.projectPath:
-                self._sapientia_result = result
-            self.sapientiaChanged.emit()
-
-        @Property(bool, notify=intellectusPreviewChanged)
-        def intellectusPreviewBusy(self):
-            return self._preview_busy
-
-        @Property("QVariantMap", notify=intellectusPreviewChanged)
-        def intellectusPreviewResult(self):
-            return self._preview_result if self._preview_root == self.projectPath else {}
-
-        @Slot()
-        def cancelIntellectusPreview(self):
-            self._preview_cancelled = True
-            self._preview_result = {}
-            self.intellectusPreviewChanged.emit()
-
-        @Slot(str, result=bool)
-        def requestIntellectusPreview(self, relative):
-            return self._request_canvas_preview(relative, "file")
-
-        @Slot(str, str, str, result=bool)
-        def requestUniversalisRecord(self, project, kind, ident):
-            if kind not in ("mission", "session"):
-                return False
-            try:
-                if LivingCanvas(Path(self.projectPath)).key != project:
-                    return False
-            except (OSError, ValueError, UnicodeError):
-                return False
-            return self._request_canvas_preview(ident, kind)
-
-        def _request_canvas_preview(self, relative, kind):
-            if self._closed or self._preview_busy:
-                return False
-            self._preview_generation += 1
-            generation = self._preview_generation
-            self._preview_root = self.projectPath
-            self._preview_cancelled = False
-            self._preview_result = {}
-            self._preview_busy = True
-            root = Path(self.projectPath)
-            def read():
-                try:
-                    result = {"ok": True, **(artifact_preview(root, relative) if kind == "file" else record_preview(root, kind, relative))}
-                except Exception as exc:
-                    result = {"ok": False, "path": relative, "error": str(exc)[:240]}
-                try:
-                    self.intellectusPreviewFinished.emit(generation, result)
-                except RuntimeError:
-                    pass
-            try:
-                threading.Thread(target=read, name="gigaforge-artifact-preview", daemon=True).start()
-            except RuntimeError as exc:
-                self._preview_busy = False
-                self._preview_result = {"ok": False, "path": relative, "error": str(exc)}
-            self.intellectusPreviewChanged.emit()
-            return True
-
-        @Slot(int, object)
-        def _accept_intellectus_preview(self, generation, result):
-            if self._closed or generation != self._preview_generation:
-                return
-            self._preview_busy = False
-            if not self._preview_cancelled and self._preview_root == self.projectPath:
-                self._preview_result = result
-            self.intellectusPreviewChanged.emit()
-
-        @Slot(str, result="QVariantMap")
-        def intellectusPreview(self, relative):
-            try:
-                return {"ok": True, **artifact_preview(Path(self.projectPath), relative)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, int, result="QVariantMap")
-        def orchestraLaunch(self, task, revision):
-            if (self._running or self._closed or not self.connected or self._mode != "agent"
-                    or self._attached_files or self._synapse_draft_pending or self._floating_draft_pending
-                    or self._orchestra_live):
-                return {"ok": False, "error": "Agent mode, online idle runtime and empty draft/context required"}
-            try:
-                store = Orchestra(Path(self.projectPath))
-                profile = self._selected_agent_profile()
-                ident, prompt = store.begin(task, revision, profile['name'] if profile else '', self.useSubagents)
-                self._orchestra_live = (store, ident, ExecutionTrace())
-                self._orchestra_error = ""
-                try:
-                    self.submitPrompt(prompt)
-                except Exception as exc:
-                    self._running = False
-                    self._orchestra_error = str(exc)[:180]
-                if not self._running:
-                    self._finish_orchestra('not_started')
-                    return {"ok": False, "error": self._orchestra_error or self._status}
-                return {"ok": True, "id": ident}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        def _finish_orchestra(self, state):
-            live = self._orchestra_live
-            self._orchestra_live = None
-            if live:
-                try:
-                    live[0].finish(live[1], state, live[2].snapshot(), self._session_id)
-                except (OSError, ValueError, UnicodeError) as exc:
-                    self._orchestra_error = "Run receipt not persisted: " + str(exc)[:180]
-                    log.warning("ORCHESTRA receipt finalization failed", exc_info=True)
-
-        @Slot(str, str, result="QVariantMap")
-        def orchestraReview(self, ident, verdict):
-            try:
-                Orchestra(Path(self.projectPath)).review(ident, verdict)
-                return {"ok": True}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, result="QVariantMap")
-        def orchestraCapture(self, relative):
-            if self._running: return {"ok": False, "error": "Wait until the run ends"}
-            try:
-                return {"ok": True, "id": Orchestra(Path(self.projectPath)).capture(relative)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, result="QVariantMap")
-        def orchestraDiff(self, ident):
-            try:
-                return {"ok": True, **Orchestra(Path(self.projectPath)).diff(ident)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, str, result="QVariantMap")
-        def orchestraRemove(self, kind, ident):
-            try:
-                Orchestra(Path(self.projectPath)).remove(kind, ident, self._orchestra_live[1] if self._orchestra_live else '')
-                return {"ok": True}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(result="QVariantMap")
-        def opusList(self):
-            try:
-                return {"ok": True, "board": MissionBoard(Path(self.projectPath)).snapshot()}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(int, str, "QVariantMap", result="QVariantMap")
-        def opusApply(self, revision, action, payload):
-            try:
-                return {"ok": True, **MissionBoard(Path(self.projectPath)).apply(revision, action, payload)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(int, "QVariantMap", result="QVariantMap")
-        def opusDependencyPreview(self, revision, payload):
-            try:
-                return {"ok": True, **MissionBoard(Path(self.projectPath)).preview_dependencies(revision, payload)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(int, "QVariantMap", result="QVariantMap")
-        def opusDependencySave(self, revision, payload):
-            if self._running:
-                return {"ok": False, "error": "Task is running"}
-            try:
-                return {"ok": True, **MissionBoard(Path(self.projectPath)).apply(revision, 'setDependencies', payload)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(bool, result="QVariantList")
-        def opusWorkflowCatalog(self, english):
-            return workflow_catalog(english)
-
-        @Slot(str, str, result="QVariantMap")
-        def opusWorkflowPreview(self, source, prefix):
-            try:
-                return {"ok": True, **validate_template(source, prefix)}
-            except (ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(result="QVariantMap")
-        def opusWorkflowExport(self):
-            try:
-                return {"ok": True, "source": MissionBoard(Path(self.projectPath)).export_workflow()}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, result="QVariantMap")
-        def opusCompare(self, item):
-            try:
-                return {"ok": True, **MissionBoard(Path(self.projectPath)).compare(item)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, result="QVariantMap")
-        def opusSaveWorkflow(self, item):
-            try:
-                root = Path(self.projectPath)
-                workflow = MissionBoard(root).workflow(item)
-                row = WorkspaceLibrary(root).save('template', workflow['title'], workflow['text'], '', [], 'forge', False)
-                return {"ok": True, "id": row['id']}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, result="QVariantMap")
-        def opusPrepare(self, item):
-            if self._running:
-                return {"ok": False, "error": "Task is running"}
-            try:
-                return {"ok": True, "draft": MissionBoard(Path(self.projectPath)).prepare(item)}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(result="QVariantMap")
-        def cognitioList(self):
-            try:
-                return {"ok": True, "items": WorkspaceLibrary(Path(self.projectPath)).items()}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc), "items": []}
-
-        @Slot(str, str, str, str, bool, bool, result="QVariantMap")
-        def cognitioSave(self, kind, title, text, page, focus, release):
-            if self._running:
-                return {"ok": False, "error": "Task is running"}
-            try:
-                WorkspaceLibrary(Path(self.projectPath)).save(
-                    kind, title, text, self._session_id, self._attached_files,
-                    page, focus, self._open_path if page == "files" and kind == "bookmark" else "")
-                if release and kind == "draft":
-                    self._attached_files.clear()
-                    self.stateChanged.emit()
-                return {"ok": True}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, result="QVariantMap")
-        def cognitioDelete(self, item_id):
-            try:
-                WorkspaceLibrary(Path(self.projectPath)).delete(item_id)
-                return {"ok": True}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Slot(str, bool, result="QVariantMap")
-        def cognitioRestore(self, item_id, occupied):
-            try:
-                plan = WorkspaceLibrary(Path(self.projectPath)).prepare(
-                    item_id, self._session_id, busy=self._running,
-                    occupied=bool(occupied or self._attached_files or self._synapse_draft_pending or self._floating_draft_pending),
-                    limit=_MAX_ATTACHMENTS)
-                if plan["kind"] != "bookmark":
-                    self._attached_files[:] = plan.pop("resolved")
-                    self._synapse_draft_pending = bool(plan["text"].strip())
-                    self.stateChanged.emit()
-                return {"ok": True, "item": plan}
-            except (OSError, ValueError, UnicodeError) as exc:
-                return {"ok": False, "error": str(exc)}
-
-        @Property(int, notify=stateChanged)
-        def synapseScopeRevision(self) -> int:
-            return self._synapse_scope_revision
-
-        @Property(bool, notify=stateChanged)
-        def floatingDraftPending(self) -> bool:
-            return self._floating_draft_pending
-
-        @Slot(bool)
-        def setFloatingDraftPending(self, value: bool) -> None:
-            if bool(value) != self._floating_draft_pending:
-                self._floating_draft_pending = bool(value)
-                self.stateChanged.emit()
-
-        @Property(bool, notify=stateChanged)
-        def synapseDraftPending(self) -> bool:
-            return self._synapse_draft_pending
-
-        @Slot(bool)
-        def setSynapseDraftPending(self, value: bool) -> None:
-            value = bool(value)
-            if value != self._synapse_draft_pending:
-                self._synapse_draft_pending = value
-                self.stateChanged.emit()
-
-        @Property('QVariantMap', notify=stateChanged)
-        def synapseObservation(self) -> dict[str, Any]:
-            return self._synapse_observation.snapshot(self._running)
-
-        @Property('QVariantMap', constant=True)
-        def attachmentPolicy(self) -> dict[str, Any]:
-            return {'bytes': _MAX_ATTACHMENT_BYTES, 'perFile': _MAX_ATTACHMENT_CHARS_PER_FILE,
-                    'total': _MAX_ATTACHMENT_CHARS, 'suffixes': sorted(_TEXT_ATTACHMENT_SUFFIXES)}
-
-        @Property(int, constant=True)
-        def attachmentLimit(self) -> int:
-            return _MAX_ATTACHMENTS
-
-        @Slot(str, result=bool)
-        def attachProjectContext(self, relative_path: str) -> bool:
-            if self._running:
-                return False
-            try:
-                path = project_attachment(Path(self.projectPath), relative_path)
-            except (OSError, ValueError) as exc:
-                self._status = f"Контекст недоступен: {exc}"
-                self.stateChanged.emit()
-                return False
-            self.attachFile(str(path))
-            return str(path) in self._attached_files
-
         @Slot(str)
         def removeAttachment(self, path: str) -> None:
-            if self._running:
-                return
             selected = str(path or "")
             if selected in self._attached_files:
                 self._attached_files.remove(selected)
@@ -1451,43 +993,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 if name not in catalog_names
             ]
             return live_roles + normalized
-
-        @Slot(str, result=str)
-        def readJubileePreset(self, file_url: str) -> str:
-            from .jubilee_profiles import read_profile
-            try:
-                url = _QUrl(file_url)
-                if not url.isLocalFile():
-                    return ""
-                return read_profile(Path(url.toLocalFile()))
-            except (OSError, ValueError, UnicodeError) as exc:
-                log.warning("Could not read Jubilee profile: %s", exc)
-                return ""
-
-        @Slot(str, str, result=bool)
-        def writeJubileePreset(self, file_url: str, payload: str) -> bool:
-            from .jubilee_profiles import write_profile
-            try:
-                url = _QUrl(file_url)
-                if not url.isLocalFile():
-                    return False
-                write_profile(Path(url.toLocalFile()), payload)
-                return True
-            except (OSError, ValueError, UnicodeError) as exc:
-                log.warning("Could not write Jubilee profile: %s", exc)
-                return False
-
-        @Property(list, notify=stateChanged)
-        def jubileeActivity(self) -> list[dict[str, Any]]:
-            return self._jubilee_activity.snapshot()
-
-        @Property(int, notify=eventsChanged)
-        def tempoTaskRevision(self) -> int:
-            return self._tempo_activity.task_revision
-
-        @Property(int, notify=eventsChanged)
-        def tempoReportRevision(self) -> int:
-            return self._tempo_activity.report_revision
 
         @Property(list, notify=eventsChanged)
         def events(self) -> list[dict[str, Any]]:
@@ -1744,10 +1249,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self._status = "Завершите активную задачу и команду перед сменой проекта"
                 self.stateChanged.emit()
                 return
-            if self._attached_files or self._synapse_draft_pending or self._floating_draft_pending:
-                self._status = "Перед сменой проекта отправьте или уберите вложения и черновики (COGNITIO: Ctrl+Shift+J)"
-                self.stateChanged.emit()
-                return
             if self._open_path and str(current_content) != self._saved_editor_contents:
                 self._status = "Сохраните текущий файл перед сменой проекта"
                 self.stateChanged.emit()
@@ -1759,20 +1260,13 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 url = _QUrl(str(folder_url or ""))
                 root = url.toLocalFile() if url.isLocalFile() else str(folder_url)
                 selected = self.ctx.switch_workspace(root)
-                self.cancelSapientia()
-                self.cancelIntellectusPreview()
                 self._remember_project(selected)
                 self._settings.setValue("workspace/projectRoot", str(selected))
                 self._settings.sync()
                 self._engines.clear()
-                self._attachment_tracker = None
-                self._synapse_scope_revision += 1
-                self._synapse_observation.reset()
                 self._session_id = ""
                 self._events = []
                 self._last_event = {}
-                self._agent_activity.clear()
-                self._jubilee_activity.clear()
                 self._open_tabs = []
                 self._open_path = ""
                 self._editor_contents = ""
@@ -1894,10 +1388,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self.stateChanged.emit()
                 return
             selected = str(session_id or "").strip()
-            if selected != self._session_id and (self._attached_files or self._synapse_draft_pending or self._floating_draft_pending):
-                self._status = "Перед сменой чата отправьте или уберите вложения и черновики (COGNITIO: Ctrl+Shift+J)"
-                self.stateChanged.emit()
-                return
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", selected):
                 self._status = "Некорректный идентификатор чата"
                 self.stateChanged.emit()
@@ -1918,15 +1408,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 log.warning("chat history could not be opened from %s", path, exc_info=True)
                 self.stateChanged.emit()
                 return
-            if selected != self._session_id:
-                self._attachment_tracker = None
-                self._synapse_scope_revision += 1
-                self._synapse_observation.reset()
             self._session_id = selected
             self._mode = "chat"
             self._engines.clear()
             self._agent_activity.clear()
-            self._jubilee_activity.clear()
             self._last_event = self._events[-1] if self._events else {}
             self._status = "История чата открыта"
             self._refresh_chat_sessions()
@@ -3157,18 +2642,11 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def newChat(self) -> None:
             if self._running:
                 return
-            if self._attached_files or self._synapse_draft_pending or self._floating_draft_pending:
-                self._status = "Перед новым чатом отправьте или уберите вложения и черновики (COGNITIO: Ctrl+Shift+J)"
-                self.stateChanged.emit()
-                return
             self._mode = "chat"
-            self._synapse_scope_revision += 1
-            self._synapse_observation.reset()
             self._session_id = ""
             self._engines.clear()
             self._events = []
             self._agent_activity.clear()
-            self._jubilee_activity.clear()
             # A new conversation is a new attachment history: carrying digests
             # across chats would let a stale "unchanged" verdict suppress a file
             # the model has never actually seen.
@@ -3197,12 +2675,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             try:
                 project_files: tuple[str, ...] = ()
                 if attachments:
-                    # Revalidate staged project files before any content is read.
-                    root = Path(self.projectPath).resolve()
-                    for raw in attachments:
-                        relative = relative_attachment(root, raw)
-                        if relative:
-                            project_attachment(root, relative)
                     # One tracker per conversation: a re-attached file is
                     # recognised, and an unchanged one is not re-sent.
                     tracker = getattr(self, "_attachment_tracker", None)
@@ -3279,27 +2751,12 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                         "Read, write, and verify files only inside the selected project workspace."
                     )
                 self._running = True
-                self._tempo_activity.begin()
                 self._status = "Подключаю агентов…"
                 self._agent_activity.clear()
-                self._jubilee_activity.clear()
                 event_text = str(text or "").strip()
-                self._synapse_observation.begin(event_text)
-                # Visual metadata only: reuse the Harness classifier, never
-                # alter the task, tool permissions or actual runtime decisions.
-                task_kind = "answer" if self._mode == "chat" else ""
-                if self._mode in {"agent", "goal"}:
-                    try:
-                        from gigaforge.harness.task_kind import classify_task
-                        classification_prompt = self._last_goal_prompt if use_saved_goal_prompt else original_prompt
-                        task_kind = classify_task(classification_prompt, Path(self.projectPath)).kind
-                    except Exception:  # visual classification is best-effort
-                        pass
                 self._events.append({"kind": "command", "text": event_text,
                                      "data": {
                                          "role": "user",
-                                         "task_mode": self._mode,
-                                         "task_kind": task_kind,
                                          "attachments": [
                                              {"name": Path(path).name} for path in attachments
                                          ],
@@ -3309,10 +2766,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self.eventsChanged.emit()
                 self.stateChanged.emit()
             except Exception as exc:  # noqa: BLE001
-                self._running = False
-                self._attached_files[:] = attachments
-                self._attachment_tracker = None
-                self._pending_goal_resume_id = resume_goal_id
                 self._status = f"Не удалось начать: {type(exc).__name__}: {exc}"
                 self.stateChanged.emit()
                 return
@@ -3511,12 +2964,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def _accept_event(self, payload: Any) -> None:
             row = dict(payload or {})
             self._last_event = row
-            if self._running:
-                self._jubilee_activity.accept(row)
-                self._synapse_observation.accept(row)
-                if self._orchestra_live:
-                    self._orchestra_live[2].accept(row)
-            self._tempo_activity.accept(row, running=self._running)
             self._events.append(row)
             self._events = self._events[-250:]
             kind = str(row.get("kind") or "")
@@ -3593,9 +3040,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                     except Exception:  # noqa: BLE001 - visible status must survive a read-only transcript
                         log.debug("could not persist runtime error to the chat transcript", exc_info=True)
                 self._last_event = event_row
-                self._synapse_observation.accept(event_row)
-                if self._orchestra_live:
-                    self._orchestra_live[2].accept(event_row)
                 self._events.append(self._last_event)
                 self._events = self._events[-250:]
                 self.eventsChanged.emit()
@@ -3609,7 +3053,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                     self._last_goal_prompt_is_stored = True
                 except Exception:  # noqa: BLE001 - remove an ID that never reached durable state
                     self._discard_saved_goal()
-            self._finish_orchestra("runtime_error" if error else "ended")
             self._refresh_goal_history()
             self._refresh_chat_sessions()
             for activity in self._agent_activity.values():
@@ -3722,8 +3165,6 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         @Slot()
         def shutdown(self) -> None:
             self._closed = True
-            self._sapientia_cancel.set()
-            self._preview_cancelled = True
             self.answerApproval(False)
             if self.terminalRunning:
                 self._process.kill()

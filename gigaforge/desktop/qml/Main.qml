@@ -5,80 +5,27 @@ import QtQuick.Dialogs
 import QtCore
 
 import "JubileeReference.js" as JubileeReference
-import "GeniusNavigation.js" as Genius
-import "Intellectus.js" as Intellectus
-import "Sapientia.js" as Sapientia
-import "Synapse.js" as Synapse
-import "photonic/semantic.js" as Semantic
-import "photonic/composition.js" as Composition
-import "photonic/anatomy.js" as Anatomy
-import "photonic/tempo.js" as Tempo
-import "photonic/materia.js" as Materia
 
 ApplicationWindow {
     id: window
-    readonly property real jubileeFieldPhase: ambientBackdrop.fieldPhase
-    readonly property real jubileeFieldPulse: ambientBackdrop.fieldPulse
-    readonly property string jubileeFieldTint: ambientBackdrop.fieldTint
-    readonly property bool aureaComposition: bridge.appearanceTheme === "jubilee" && jubileeVisualSettings.aureaComposition === true
-    readonly property bool smartComposition: aureaComposition && jubileeVisualSettings.smartComposition === true
-    readonly property bool materialDesign: bridge.appearanceTheme === "jubilee" && jubileeVisualSettings.materialDesign === true
-    readonly property string materialPageRole: Materia.pageRole(activePage)
-    readonly property bool temporalDesign: bridge.appearanceTheme === "jubilee" && jubileeVisualSettings.temporalDesign === true
-    readonly property bool tempoMotion: temporalDesign && bridge.motionEnabled && jubileeVisualSettings.motion !== false
-    readonly property var currentTaskScope: Tempo.scope(bridge.events)
-    readonly property bool sculptedAnatomy: aureaComposition && jubileeVisualSettings.sculptedAnatomy === true
-    readonly property string compositionFocus: ambientBackdrop.compositionFocus
-    readonly property string compositionMode: ambientBackdrop.compositionMode
-    readonly property bool harmoniaEnabled: bridge.appearanceTheme === "jubilee" && jubileeVisualSettings.harmonia === true
-    readonly property var compositionGains: ambientBackdrop.compositionGains
-    readonly property var harmoniaStats: ambientBackdrop.harmoniaStats
-    // Match material reflection to the same continuously blended attention gain.
-    // This is deliberately separate from the task's semantic energy and the
-    // route-emission budget; surface text contrast must not be modulated.
-    function surfaceEmphasis(role) {
-        const gain = Number(compositionGains[role])
-        if (!smartComposition || !Number.isFinite(gain)) return role === compositionFocus ? 1 : 0
-        return Math.max(0, Math.min(1, (gain - 0.25) / 0.79))
-    }
-    // This is a purely optical hierarchy, not a change to the task's energy.
-    function coreEmphasis(role) {
-        if (!smartComposition || compositionFocus.length === 0) return 1
-        if (harmoniaEnabled) return 0.65 + 0.35 * surfaceEmphasis(role)
-        if (role === compositionFocus) return 1
-        if (compositionMode === "compose" || compositionMode === "read" || compositionMode === "quiet") return 0.72
-        return role === "hero" ? 0.78 : 0.84
-    }
-    readonly property var compositionRhythm: Composition.rhythm(width, densityScale)
-    readonly property color coreAccent: jubileeFieldTint.length > 0 ? Qt.color(jubileeFieldTint) : organismAccent
     visible: true
     width: 1540
     height: 980
     minimumWidth: 1024
     minimumHeight: 740
     title: "GigaForge · Jubilee"
-
-    // Explicit developer capture of the actual application scene (no auto capture).
-    // Call with an absolute writable path from the host or QML debugger.
-    function captureJubileeScreenshot(path) {
-        if (typeof path !== "string" || path.length === 0 || !window.visible)
-            return false
-        return window.contentItem.grabToImage(function(result) {
-            const ok = result.saveToFile(path)
-            console.info("Jubilee screenshot", ok ? "saved" : "failed", path)
-        })
-    }
     color: themeTokens.paper
 
     property string activePage: bridge.startPage
-    property var jubileeVisualSettings: JubileeReference.sanitizeVisual(visualSettingsStore.values)
+    property var jubileeVisualSettings: Object.assign(
+        {}, JubileeReference.defaults, visualSettingsStore.values || ({})
+    )
     property string activeWorkspaceTab: activePage === "files" ? "code"
         : activePage === "orchestrate" ? "plan" : "dialog"
     property string observedWorkspaceMode: bridge.mode
     property bool contextVisible: bridge.contextPanelVisible
     readonly property int contextMinimumWindowWidth: 1120
     readonly property string graphicsRenderer: ambientBackdrop.rendererName
-    readonly property bool photonicReferenceActive: ambientBackdrop.photonicReferenceActive
     readonly property int graphicsQualityPressure: ambientBackdrop.qualityPressure
     readonly property string graphicsQualityState: ambientBackdrop.qualityState
     readonly property real graphicsRenderScale: ambientBackdrop.renderScale
@@ -86,232 +33,6 @@ ApplicationWindow {
     property bool terminalWindowOpen: false
     property bool chatWindowOpen: false
     property bool chatHistoryVisible: true
-    property bool focusWorkspace: false
-    property var intellectusPins: []
-    property int intellectusPinRevision: 0
-    property bool intellectusPinsLoaded: false
-    function loadIntellectusPins() {
-        const r=bridge.intellectusPins()
-        intellectusPinsLoaded=r.ok
-        intellectusPins=r.ok?r.rows:[]
-        intellectusPinRevision=r.ok?r.revision:0
-        if(!r.ok) { intellectusNotice=r.error; intellectusNoticeTimer.restart() }
-    }
-    function saveIntellectusPins(rows) {
-        if(!intellectusPinsLoaded) { loadIntellectusPins(); return false }
-        const r=bridge.intellectusSavePins(intellectusPinRevision,rows)
-        if(!r.ok) { intellectusNotice=r.error; intellectusNoticeTimer.restart(); loadIntellectusPins(); return false }
-        intellectusPins=r.rows; intellectusPinRevision=r.revision
-        return true
-    }
-    function pinIntellectus(kind,id,title) {
-        const result=Intellectus.pin(intellectusPins,kind,id,title)
-        return result.ok && saveIntellectusPins(result.rows)
-    }
-    function unpinIntellectus(key) { saveIntellectusPins(Intellectus.remove(intellectusPins,key)) }
-    function pinCurrentIntellectus() {
-        if(activePage==="files" && bridge.openPath)
-            return pinIntellectus("file",bridge.openPath,bridge.openPath.split('/').pop())
-        if(activePage==="forge" && bridge.activeSessionId) {
-            const chat=bridge.chatSessions.find(c=>c.id===bridge.activeSessionId)
-            if(chat) return pinIntellectus("chat",chat.id,chat.title||chat.id)
-        }
-        const labels={overview:tr("Обзор","Overview"),forge:tr("Диалог","Conversation"),explore:"Deep Research",orchestrate:"Orchestrate",files:tr("Файлы","Files"),agents:tr("Агенты","Agents"),monitoring:tr("Мониторинг","Monitoring"),settings:tr("Настройки","Settings"),intellectus:"INTELLECTUS"}
-        return pinIntellectus("page",activePage,labels[activePage]||activePage)
-    }
-    function intellectusIsCurrent(row) {
-        return row.kind==="page"?activePage===row.id:row.kind==="file"?activePage==="files"&&bridge.openPath===row.id:row.kind==="chat"?activePage==="forge"&&bridge.activeSessionId===row.id:row.kind==="mission"?activePage==="intellectus"&&intellectusPage.section===3&&intellectusPage.selectedMission===row.id:row.kind==="session"?activePage==="intellectus"&&intellectusPage.section===2&&intellectusPage.selectedSession===row.id:false
-    }
-    function openUniversalis() {
-        if(navigationModal||commandPalette.visible) return
-        navigateTo("intellectus",false)
-        if(activePage==="intellectus") intellectusPage.selectSection(5)
-    }
-    function openIntellectusMission(id,launch) {
-        if(navigationModal||commandPalette.visible) return
-        if(launch) orchestraDock.show(id,0)
-        else opusDock.show(id)
-    }
-    function openIntellectusRun(id) {
-        if(!navigationModal&&!commandPalette.visible) orchestraDock.show(id,1)
-    }
-    function activateIntellectus(row) {
-        if(navigationModal||commandPalette.visible) return
-        if(row.kind==="page") { if(Intellectus.available(row,{})) navigateTo(row.id,false); return }
-        if(row.kind==="file") { openProjectFile(row.id); return }
-        if(row.kind==="chat") {
-            if(bridge.activeSessionId===row.id) navigateTo("forge",false)
-            else {
-                const result=openCognitioChat(row.id)
-                if(!result.ok) { intellectusNotice=result.error; intellectusNoticeTimer.restart() }
-            }
-            return
-        }
-        navigateTo("intellectus",false)
-        if(row.kind==="session") intellectusPage.openSession(row.id)
-        else if(row.kind==="mission") intellectusPage.openMission(row.id)
-        else if(row.kind==="run") openIntellectusRun(row.id)
-    }
-    property string intellectusNotice: ""
-    Timer { id:intellectusNoticeTimer; interval:5000; onTriggered:window.intellectusNotice="" }
-
-    readonly property bool effectiveHistoryVisible: chatHistoryVisible && !focusWorkspace
-    readonly property bool effectiveContextVisible: contextVisible && !focusWorkspace
-    property var navigationTrail: ({entries: [], cursor: -1})
-    property bool traversingNavigation: false
-    property string navigationProject: bridge.projectPath
-    readonly property bool canGoBack: navigationTrail.cursor > 0
-    readonly property bool canGoForward: navigationTrail.cursor + 1 < navigationTrail.entries.length
-    readonly property bool navigationModal: goalHistoryDialog.visible || keyboardHelpPopup.visible
-        || approvalDialog.visible || agentProfileDialog.visible || fileDiffDialog.visible
-        || newFileDialog.visible || modelPickerPopup.visible || projectFolderDialog.visible || attachmentFileDialog.visible || synapseDock.visible || cognitioDock.visible || opusDock.visible || orchestraDock.visible
-    onActivePageChanged: {
-        if (navigationTrail && !traversingNavigation)
-            navigationTrail = Genius.record(navigationTrail, activePage)
-    }
-    onNavigationProjectChanged: {
-        navigationTrail = Genius.record({entries: [], cursor: -1}, activePage)
-        focusWorkspace = false
-        intellectusPins = []
-        intellectusNotice = ""
-        intellectusPinsLoaded = false
-        loadIntellectusPins()
-        if (intellectusPage) { intellectusPage.reset(); if (intellectusPage.visible) Qt.callLater(function(){intellectusPage.refresh()}) }
-        if (commandPalette && commandPalette.visible) commandPalette.close()
-        if (agentsPage) agentsPage.filterText = ""
-        if (chatHistoryPanel) {
-            chatHistoryPanel.finishChatRename(false)
-            chatHistoryPanel.resetSearch()
-        }
-        if (cognitioDock && cognitioDock.visible) cognitioDock.close()
-        if (opusDock && opusDock.visible) opusDock.close()
-        if (orchestraDock && orchestraDock.visible) orchestraDock.close()
-    }
-    function traverseNavigation(delta) {
-        const next = Genius.move(navigationTrail, delta)
-        if (next.cursor === navigationTrail.cursor || next.cursor < 0) return
-        traversingNavigation = true
-        navigationTrail = next
-        navigateTo(next.entries[next.cursor], false)
-        activeWorkspaceTab = activePage === "files" ? "code" : activePage === "orchestrate" ? "plan" : "dialog"
-        traversingNavigation = false
-    }
-    readonly property bool synapseEditorDirty: !!bridge.openPath && filesPage.editorField.text !== bridge.savedEditorContents
-    function openExternalAttachment() { attachmentFileDialog.open() }
-    function openOrchestra() {
-        if (!navigationModal) orchestraDock.show()
-    }
-    function openOrchestraProfiles() { agentProfileDialog.open() }
-    function launchOrchestra(task, revision) {
-        if (taskComposer.inputField.text.trim() || chatFloatingWindow.inputField.text.trim() || synapseEditorDirty)
-            return {ok:false,error:window.tr("Сохраните черновики и правки редактора перед запуском.", "Save drafts and editor changes before launch.")}
-        const r = bridge.orchestraLaunch(task, revision)
-        if (r.ok) { orchestraDock.close(); navigateTo("forge", false); activeWorkspaceTab = "dialog" }
-        return r
-    }
-    function openOpus() {
-        if (!navigationModal) opusDock.show()
-    }
-    function stageOpusDraft(draft) {
-        if (bridge.running || taskComposer.inputField.text.trim() || chatFloatingWindow.inputField.text.trim() || bridge.attachments.length || bridge.synapseDraftPending || bridge.floatingDraftPending)
-            return {ok:false,error:window.tr("Сохраните и освободите текущий черновик и вложения.","Save and release the existing draft and attachments first.")}
-        appendSynapseDraft(draft)
-        return {ok:true}
-    }
-    function openCognitio() {
-        if (!navigationModal) cognitioDock.show()
-    }
-    property bool restoringCognitio: false
-    function saveCognitioItem(kind, title, release) {
-        const main = taskComposer.inputField
-        const floating = chatFloatingWindow.inputField
-        if (kind !== "bookmark" && main.text.trim() && floating.text.trim())
-            return {ok:false,error:window.tr("Оставьте один черновик: основной или плавающий чат.","Keep one draft: main or floating chat.")}
-        const source = floating.text.trim() ? floating : main
-        const result = bridge.cognitioSave(kind, title, kind === "bookmark" ? "" : source.text, activePage, focusWorkspace, release)
-        if (result.ok && release && kind === "draft") source.clear()
-        return result
-    }
-    function openCognitioChat(chatId) {
-        if (bridge.running || bridge.attachments.length || bridge.synapseDraftPending || bridge.floatingDraftPending)
-            return {ok:false,error:window.tr("Сохраните и освободите текущий черновик перед сменой чата.","Save and release the current draft before switching chats.")}
-        if (bridge.activeSessionId !== chatId) {
-            if (chatId) bridge.openChatSession(chatId)
-            else bridge.newChat()
-        }
-        if (bridge.activeSessionId !== chatId) return {ok:false,error:bridge.statusText}
-        navigateTo("forge",false)
-        return {ok:true}
-    }
-    function restoreCognitioItem(id) {
-        const result = bridge.cognitioRestore(id, !!taskComposer.inputField.text.trim() || !!chatFloatingWindow.inputField.text.trim())
-        if (!result.ok) return result
-        const item = result.item
-        if (item.kind === "bookmark") {
-            // File navigation uses the existing dirty-editor guard.
-            if (item.file && bridge.openPath !== item.file && synapseEditorDirty)
-                return {ok:false,error:window.tr("Сохраните открытый файл перед переходом.","Save the open file before navigating.")}
-            if (item.file) {
-                openProjectFile(item.file)
-                if (bridge.openPath !== item.file) return {ok:false,error:bridge.statusText}
-            } else navigateTo(item.page,false)
-            focusWorkspace = item.focus
-        } else {
-            restoringCognitio = true
-            taskComposer.inputField.text = item.text
-            taskComposer.inputField.cursorPosition = item.text.length
-            restoringCognitio = false
-            navigateTo("forge",false)
-        }
-        return result
-    }
-    function openSynapse(section, useSelection) {
-        if (navigationModal) return
-        let snapshot = null
-        if (useSelection) {
-            const editor = filesPage.editorField
-            snapshot = Synapse.snapshot(bridge.openPath,editor.text,editor.selectionStart,editor.selectionEnd,editor.text !== bridge.savedEditorContents)
-            if (!snapshot) return
-        }
-        synapseDock.show(section,snapshot)
-    }
-    function openSynapseAnswer(text) {
-        if (bridge.running || navigationModal) return
-        const snapshot=Synapse.answerSnapshot(text)
-        if (snapshot) synapseDock.show(1,snapshot)
-    }
-    function openSynapseWorkspace(profile) {
-        const layout=Synapse.workspace(profile)
-        focusWorkspace=layout.focus
-        navigateTo(layout.page,false)
-    }
-    function appendSynapseDraft(draft) {
-        if (bridge.running) return
-        bridge.setSynapseDraftPending(true)
-        taskComposer.inputField.text = Synapse.append(taskComposer.inputField.text,draft)
-        taskComposer.inputField.cursorPosition = taskComposer.inputField.text.length
-        navigateTo("forge",true)
-    }
-    function openSynapseTopic(id) {
-        if (!bridge.researchTopics.some(function(t){return t.id===id})) return
-        explorePage.selectedTopicId = id
-        explorePage.viewMode = "research"
-        navigateTo("explore",false)
-    }
-    // Hidden popup drafts cannot accidentally migrate to another project or chat.
-    property int synapseScope: bridge.synapseScopeRevision
-    onSynapseScopeChanged: if (synapseDock && synapseDock.initialized) synapseDock.reset()
-    function toggleFocusWorkspace() { focusWorkspace = !focusWorkspace }
-    function openGenius(scope) {
-        if (navigationModal) return
-        if (commandPalette.visible) {
-            commandSearch.text = scope || ""
-            commandSearch.forceActiveFocus()
-            return
-        }
-        commandPalette.initialQuery = scope || ""
-        commandPalette.open()
-    }
     property Item navigationHoverTarget: null
     property string navigationHoverText: ""
     property string adaptiveWorkspaceIntent: "general"
@@ -384,7 +105,7 @@ ApplicationWindow {
                 if (name === "agent.action") {
                     actionType = String(eventData.action_type || "tool")
                     visibleAction = true
-                } else if (["goal.cycle_start", "goal.verify_start", "goal.verify_finish", "goal.finish",
+                } else if (["goal.cycle_start", "goal.verify_finish", "goal.finish",
                             "goal.rate_limited", "goal.budget_exceeded", "goal.cancelled",
                             "subagents.spawn", "subagents.finish", "subagents.no_worktree",
                             "subagent.start", "subagent.finish"].indexOf(name) >= 0) {
@@ -536,10 +257,6 @@ ApplicationWindow {
             return window.tr("Агент подготовил следующий шаг", "Agent considered the next step")
         if (type === "milestone" && eventName === "goal.cycle_start")
             return window.tr("Цикл проверки · ", "Verification cycle · ") + String(data.cycle_index || "")
-        if (type === "milestone" && eventName === "goal.verify_start")
-            return window.tr("Началась проверка результата", "Result verification started")
-        if (type === "milestone" && eventName === "goal.verify_finish")
-            return window.tr("Проверка результата завершилась", "Result verification finished")
         if (type === "milestone" && eventName === "goal.finish")
             return window.tr("Задача завершена · ", "Goal finished · ") + String(data.goal_status || data.status || "")
         if (type === "milestone" && eventName === "subagents.spawn")
@@ -575,41 +292,94 @@ ApplicationWindow {
     // The ambient UI follows measured runtime events. It never invents agent
     // activity: the most recent event in the current task selects the core's
     // state, colour and motion profile.
-    readonly property var semanticActivity: {
-        const activity = Semantic.classify(bridge.events, {
-            mode: bridge.mode, running: bridge.running || bridge.goalRuntimeRunning,
-            terminal: bridge.terminalBusy, search: bridge.exploreSearchBusy,
-            connected: bridge.connected, status: bridge.lastRunStatus
-        })
-        if (temporalDesign && bridge.mode !== "chat" && !bridge.running && !bridge.goalRuntimeRunning
-                && !bridge.terminalBusy && !bridge.exploreSearchBusy && currentTaskScope.report >= 0) {
-            const trace = Tempo.trace(bridge.events, false)
-            // A report ends the task; it is not proof of verification. Explicit
-            // failure selects the original attention choreography, never success.
-            return Object.assign({}, activity, {phase:trace.attention ? "attention" : "completed",
-                                 activity:"neutral", activeNames:[], parallel:false})
+    readonly property string organismState: {
+        const events = bridge.events
+        let taskStart = -1
+        for (let index = 0; index < events.length; index++) {
+            const row = events[index] || ({})
+            if (row.kind === "command" && (row.data || {}).role === "user")
+                taskStart = index
         }
-        return activity
+
+        let latest = null
+        for (let index = events.length - 1; index > taskStart; index--) {
+            const row = events[index] || ({})
+            const rowData = row.data || ({})
+            // Snapshot refreshes are transport bookkeeping. Let the visible
+            // result event keep the organism in its true completed state.
+            if (row.kind === "snapshot"
+                    || (row.kind === "tool" && String(rowData.name || "").toLowerCase() === "snapshot"))
+                continue
+            if (["thought", "tool", "step", "error", "say"].indexOf(String(row.kind || "")) >= 0) {
+                latest = row
+                break
+            }
+        }
+        // A new user prompt invalidates the previous run's terminal state until
+        // the current task emits its own runtime event.
+        if (!latest && taskStart >= 0)
+            return bridge.connected ? "awake" : "dormant"
+        const data = latest ? latest.data || ({}) : ({})
+        const kind = latest ? String(latest.kind || "") : ""
+        const eventText = String(data.event || data.action_type || data.node || data.name || "").toLowerCase()
+        const toolName = String(data.name || "").toLowerCase()
+        const runStatus = String(bridge.lastRunStatus || "").toLowerCase()
+        const statusText = String(bridge.statusText || "").toLowerCase()
+        const runtimeIsActive = bridge.running || bridge.goalRuntimeRunning
+        const failed = ["failed", "error", "blocked", "attention"].some(function(value) {
+            return runStatus.indexOf(value) >= 0 || statusText.indexOf(value) >= 0
+        }) || statusText.indexOf("ошиб") >= 0 || statusText.indexOf("заблок") >= 0
+
+        if (kind === "error")
+            return "attention"
+        if (bridge.terminalBusy)
+            return "executing"
+        if (bridge.exploreSearchBusy)
+            return "exploring"
+        if (runtimeIsActive && kind === "tool") {
+            if (["search", "browser", "research", "web", "source"].some(function(value) {
+                return toolName.indexOf(value) >= 0
+            }))
+                return "exploring"
+            if (["terminal", "shell", "write", "edit", "patch", "run", "test"].some(function(value) {
+                return toolName.indexOf(value) >= 0
+            }))
+                return "executing"
+        }
+        if (runtimeIsActive && kind === "step") {
+            if (["research", "explor", "search", "source"].some(function(value) {
+                return eventText.indexOf(value) >= 0
+            }))
+                return "exploring"
+            if (["act", "edit", "write", "test", "verify", "review", "repair"].some(function(value) {
+                return eventText.indexOf(value) >= 0
+            }))
+                return "executing"
+        }
+        if (runtimeIsActive || kind === "thought")
+            return "thinking"
+        if (failed)
+            return "attention"
+        if (kind === "say" && String(latest.text || "").trim().length > 0)
+            return "completed"
+        if (["success", "succeeded", "completed", "done"].indexOf(runStatus) >= 0)
+            return "completed"
+        if (!bridge.connected)
+            return "dormant"
+        return "awake"
     }
-    readonly property string organismState: semanticActivity.phase
     readonly property real organismEnergy: {
         if (organismState === "attention") return 0.78
         if (organismState === "executing")
             return 0.66 + Math.min(0.3, Number(bridge.progressPercent || 0) / 350)
-        if (organismState === "verifying") return 0.60
         if (organismState === "exploring") return 0.68
         if (organismState === "thinking") return 0.52
         if (organismState === "completed") return 0.27
         if (organismState === "dormant") return 0.06
         return bridge.terminalReady ? 0.22 : 0.14
     }
-    readonly property bool semanticColorEnabled: bridge.appearanceTheme === "jubilee"
-        && jubileeVisualSettings.semanticChoreography !== false && jubileeVisualSettings.choreography
-        && jubileeVisualSettings.stateReactive && semanticActivity.activity !== "neutral"
-    readonly property color organismAccent: semanticColorEnabled ? Qt.color(Semantic.signature(semanticActivity.activity).tint)
-        : organismState === "attention" ? themeTokens.red
+    readonly property color organismAccent: organismState === "attention" ? themeTokens.red
         : organismState === "executing" ? themeTokens.amber
-        : organismState === "verifying" ? themeTokens.aqua
         : organismState === "exploring" ? themeTokens.cobalt
         : organismState === "thinking" ? themeTokens.lilac
         : organismState === "completed" ? themeTokens.mint
@@ -617,7 +387,6 @@ ApplicationWindow {
         : themeTokens.primary
     readonly property color organismSecondary: organismState === "attention" ? themeTokens.amber
         : organismState === "executing" ? themeTokens.aqua
-        : organismState === "verifying" ? themeTokens.cobalt
         : organismState === "exploring" ? themeTokens.lilac
         : organismState === "thinking" ? themeTokens.cobalt
         : organismState === "completed" ? themeTokens.aqua
@@ -629,36 +398,10 @@ ApplicationWindow {
             thinking: window.tr("РАЗМЫШЛЕНИЕ", "THINKING"),
             exploring: window.tr("ИССЛЕДОВАНИЕ", "EXPLORING"),
             executing: window.tr("ВЫПОЛНЕНИЕ", "EXECUTING"),
-            verifying: window.tr("ПРОВЕРКА", "VERIFYING"),
             completed: window.tr("ГОТОВО", "COMPLETE"),
             attention: window.tr("ВНИМАНИЕ", "ATTENTION")
         }
         return labels[organismState] || labels.awake
-    }
-    readonly property string overviewPhase: {
-        const phases = {
-            dormant: "ready",
-            awake: "ready",
-            thinking: "thinking",
-            exploring: "research",
-            executing: "working",
-            verifying: "checking",
-            completed: "done",
-            attention: "attention"
-        }
-        return phases[organismState] || "ready"
-    }
-    readonly property string overviewPhaseLabel: {
-        const labels = {
-            ready: window.tr("Готовность", "Ready"),
-            thinking: window.tr("Размышление", "Thinking"),
-            research: window.tr("Исследование", "Research"),
-            working: window.tr("Выполнение", "Working"),
-            checking: window.tr("Проверка", "Checking"),
-            done: window.tr("Завершение", "Done"),
-            attention: window.tr("Внимание", "Attention")
-        }
-        return labels[overviewPhase]
     }
     readonly property string displayRunStatus: {
         const raw = String(bridge.lastRunStatus || "").toLowerCase()
@@ -749,7 +492,7 @@ ApplicationWindow {
         }
     }
     function setJubileeVisualSettings(values) {
-        jubileeVisualSettings = JubileeReference.sanitizeVisual(values)
+        jubileeVisualSettings = Object.assign({}, JubileeReference.defaults, values || ({}))
         visualSettingsSaveTimer.restart()
     }
     function workspaceIntentLabel(intent) {
@@ -895,7 +638,7 @@ ApplicationWindow {
         }
         const activity = []
         const ignoredTools = ["pipeline", "goal", "publish", "snapshot"]
-        const milestoneEvents = ["goal.cycle_start", "goal.verify_start", "goal.verify_finish", "goal.finish",
+        const milestoneEvents = ["goal.cycle_start", "goal.verify_finish", "goal.finish",
             "goal.rate_limited", "goal.budget_exceeded", "goal.cancelled",
             "subagents.spawn", "subagents.finish", "subagents.no_worktree",
             "subagent.start", "subagent.finish"]
@@ -985,10 +728,18 @@ ApplicationWindow {
             if (event.kind === "command" && (event.data || {}).role === "user")
                 return true
         }
-        return bridge.running || currentTaskScope.report >= 0
+        return bridge.running
     }
-    readonly property var contextLastTaskReport: currentTaskScope.report >= 0
-        ? ((bridge.events[currentTaskScope.report] || {}).data || ({})) : null
+    readonly property var contextLastTaskReport: {
+        const rows = bridge.events
+        for (let i = rows.length - 1; i >= 0; i--) {
+            const event = rows[i] || ({})
+            const data = event.data || ({})
+            if (event.kind === "say" && window.isTaskReport(data))
+                return data
+        }
+        return null
+    }
     readonly property var contextTaskArtifacts: {
         if (bridge.mode === "chat")
             return []
@@ -1167,7 +918,6 @@ ApplicationWindow {
     }
     readonly property string pageEyebrow: (lang === "en" ? ({
         overview: "Project overview",
-        intellectus: "INTELLECTUS · project intelligence",
         forge: bridge.mode === "agent" ? "Forge · agent execution"
             : bridge.mode === "goal" ? "Goal · long-lived cycle" : "Chat · conversations",
         files: "Files · project",
@@ -1178,7 +928,6 @@ ApplicationWindow {
         settings: "Settings · configuration"
     }) : ({
         overview: "Обзор проекта",
-        intellectus: "INTELLECTUS · интеллект проекта",
         forge: bridge.mode === "agent" ? "Forge · выполнение агентом"
             : bridge.mode === "goal" ? "Goal · длительный цикл" : "Чат · диалоги",
         files: "Файлы · проект",
@@ -1191,7 +940,6 @@ ApplicationWindow {
     readonly property string pageTitle: activePage === "forge" && bridge.mode !== "chat"
         && hasCurrentTask ? contextTaskText : (lang === "en" ? ({
         overview: "Workspace overview",
-        intellectus: "Unified workspace",
         forge: bridge.mode === "agent" ? "Agent task"
             : bridge.mode === "goal" ? "Long-lived goal" : "Chat",
         files: "Project library",
@@ -1202,7 +950,6 @@ ApplicationWindow {
         settings: "Settings"
     }) : ({
         overview: "Рабочее пространство",
-        intellectus: "Единое рабочее пространство",
         forge: bridge.mode === "agent" ? "Задача агента"
             : bridge.mode === "goal" ? "Долгосрочная цель" : "Чат",
         files: "Библиотека проекта",
@@ -1214,7 +961,6 @@ ApplicationWindow {
     }))[activePage] || ""
     readonly property string pageSubtitle: (lang === "en" ? ({
         overview: "A clear view of project health, active work and where to continue.",
-        intellectus: "Missions, materials, sessions and execution in one place.",
         forge: bridge.mode !== "chat" && hasCurrentTask
             ? window.contextTaskStatus
             : bridge.mode === "agent"
@@ -1231,7 +977,6 @@ ApplicationWindow {
         settings: "Connection, appearance, file changes and goal cycles. Applied without a restart."
     }) : ({
         overview: "Состояние проекта, актуальная работа и быстрый путь к продолжению.",
-        intellectus: "Миссии, материалы, сессии и исполнение в едином пространстве.",
         forge: bridge.mode !== "chat" && hasCurrentTask
             ? window.contextTaskStatus
             : bridge.mode === "agent"
@@ -1256,7 +1001,7 @@ ApplicationWindow {
         motion: bridge.motionEnabled
     }
 
-    Component.onCompleted: { navigationTrail = Genius.record(navigationTrail, activePage); bridge.refreshFiles(); loadIntellectusPins() }
+    Component.onCompleted: bridge.refreshFiles()
 
     function formatDiff(value) {
         let raw = String(value)
@@ -1314,16 +1059,14 @@ ApplicationWindow {
     }
 
     function navigateTo(page, moveFocus) {
-        const changed = activePage !== page
         activePage = page
-        if (changed || moveFocus !== false) {
+        if (moveFocus !== false) {
             activeWorkspaceTab = page === "files" ? "code"
                 : page === "orchestrate" ? "plan" : "dialog"
         }
         if (moveFocus === false)
             return
         Qt.callLater(function() {
-            if (window.activePage !== page || window.navigationModal || commandPalette.visible) return
             if (page === "forge") {
                 taskComposer.inputField.forceActiveFocus()
             } else if (page === "files") {
@@ -1341,7 +1084,6 @@ ApplicationWindow {
     }
 
     function openContextTab(index) {
-        focusWorkspace = false
         contextPane.selectTab(index)
         if (!contextVisible) {
             contextVisible = true
@@ -1358,33 +1100,13 @@ ApplicationWindow {
         navigateTo("forge", true)
     }
 
-    function openSapientiaLine(path, line) {
-        openProjectFile(path)
-        // Never bypass the existing unsaved-editor guard. The requested line
-        // is the historical search position, not a guarantee of current text.
-        if (bridge.openPath !== path || activePage !== "files") return
-        Qt.callLater(function() {
-            if (bridge.openPath !== path || activePage !== "files" || navigationModal) return
-            const editor=filesPage.editorField
-            const range=Sapientia.lineRange(editor.text,line)
-            if(range) { editor.forceActiveFocus(); editor.select(range.start,range.end) }
-            else { intellectusNotice=tr("Строка поиска больше недоступна.","Search line no longer exists."); intellectusNoticeTimer.restart() }
-        })
-    }
     function openProjectFile(path) {
         const relative = String(path || "").replace(/\\/g, "/").trim()
         if (!relative)
             return
-        if (bridge.openPath !== relative)
-            bridge.requestOpenFile(relative, filesPage.editorField.text)
-        if (bridge.openPath === relative) {
-            navigateTo("files", false)
-            activeWorkspaceTab = "code"
-            Qt.callLater(function() {
-                if (window.activePage === "files" && !window.navigationModal && !commandPalette.visible)
-                    filesPage.editorField.forceActiveFocus()
-            })
-        }
+        bridge.requestOpenFile(relative, filesPage.editorField.text)
+        if (bridge.openPath === relative)
+            navigateTo("files", true)
     }
 
     function isTaskReport(data) {
@@ -1395,15 +1117,6 @@ ApplicationWindow {
     }
 
     function taskReportStatus(data) {
-        if (temporalDesign && data) {
-            const evidence = Tempo.evidence(data)
-            if (evidence.verification === "failed" || evidence.requiredFailed > 0)
-                return window.tr("Проверка требует внимания", "Verification needs attention")
-            if (evidence.verification === "verified" && evidence.publication === "unpublished")
-                return window.tr("Проверено · не опубликовано", "Verified · not published")
-            if (evidence.publication === "accepted" && evidence.verification !== "verified")
-                return window.tr("Принято · проверка не подтверждена", "Accepted · verification unconfirmed")
-        }
         if (data && data.verification_status === "passed")
             return window.tr("Завершено · проверено", "Complete · verified")
         if (data && data.accepted === true)
@@ -1441,7 +1154,6 @@ ApplicationWindow {
     }
 
     function sendFloatingChatPrompt() {
-        if (bridge.synapseDraftPending) return
         let prompt = chatFloatingWindow.inputField.text.trim()
         if (!prompt && bridge.attachments.length)
             prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
@@ -1453,52 +1165,14 @@ ApplicationWindow {
             return
         }
         bridge.submitPrompt(prompt)
-        if (bridge.running) chatFloatingWindow.inputField.clear()
+        chatFloatingWindow.inputField.clear()
     }
 
-    function runGenius(row) {
-        if (!row || row.disabled || navigationModal) return
-        commandPalette.close()
-        if (row.kind === "command") runCommand(row.value)
-        else if (row.kind === "file" || (row.kind === "knowledge" && row.action === "file")) {
-            openProjectFile(row.value)
-        } else if (row.kind === "chat") {
-            if (bridge.activeSessionId !== row.value && !bridge.running) bridge.openChatSession(row.value)
-            if (bridge.activeSessionId === row.value) navigateTo("forge", false)
-        } else if (row.kind === "agent") {
-            agentsPage.filterText = row.value
-            navigateTo("agents", false)
-        } else if (row.kind === "knowledge" && row.action === "topic") {
-            if (!bridge.researchTopics.some(function(t) { return t.id === row.value })) return
-            explorePage.selectedTopicId = row.value
-            explorePage.viewMode = "research"
-            navigateTo("explore", false)
-        }
-    }
     function runCommand(command) {
         commandPalette.close()
         if (command === "newChat") {
-            if (bridge.running || bridge.attachments.length || bridge.synapseDraftPending || bridge.floatingDraftPending) return
             bridge.newChat()
             navigateTo("forge", true)
-        } else if (command === "intellectus") {
-            navigateTo("intellectus",false)
-        } else if (command === "universalis") {
-            openUniversalis()
-        } else if (command === "orchestra") {
-            openOrchestra()
-        } else if (command === "opusBoard") {
-            openOpus()
-        } else if (command === "cognitioLibrary") {
-            openCognitio()
-        } else if (command === "synapseContext") {
-            openSynapse(0,false)
-        } else if (command === "synapseCompose") {
-            openSynapse(1,false)
-        } else if (command === "synapseObserve") {
-            openSynapse(2,false)
-        } else if (command === "synapseKnowledge") {
-            openSynapse(3,false)
         } else if (command === "focusTask") {
             navigateTo("forge", true)
         } else if (command === "theme") {
@@ -1509,28 +1183,7 @@ ApplicationWindow {
             toggleTerminalWindow()
         } else if (command === "help") {
             keyboardHelpPopup.open()
-        } else if (command === "focusWorkspace") {
-            toggleFocusWorkspace()
-        } else if (command === "back") {
-            traverseNavigation(-1)
-        } else if (command === "forward") {
-            traverseNavigation(1)
-        } else if (command === "library") {
-            explorePage.viewMode = "library"
-            navigateTo("explore", false)
-        } else if (command === "goalHistory") {
-            bridge.refreshGoalHistory()
-            goalHistoryDialog.open()
-        } else if (command === "currentFile") {
-            if (bridge.openPath) openProjectFile(bridge.openPath)
-        } else if (command === "refreshFiles") {
-            bridge.refreshFiles()
-            navigateTo("files", false)
-        } else if (command === "projectSearch") {
-            explorePage.viewMode = "research"
-            navigateTo("explore", true)
-        } else if (["overview", "forge", "explore", "orchestrate", "files", "agents", "monitoring", "settings"].indexOf(command) >= 0) {
-            if (command === "agents") agentsPage.filterText = ""
+        } else {
             navigateTo(command, false)
         }
     }
@@ -1547,20 +1200,10 @@ ApplicationWindow {
             return
         }
         bridge.submitPrompt(prompt)
-        if (!bridge.running) return
         taskComposer.inputField.clear()
         activeWorkspaceTab = "dialog"
         activePage = "forge"
     }
-
-    SynapseDock { id: synapseDock; host: window }
-    CognitioDock { id: cognitioDock; host: window }
-    OpusDock { id: opusDock; host: window }
-    OrchestraDock { id: orchestraDock; host: window }
-    Connections { target:opusDock; function onClosed(){Qt.callLater(function(){if(intellectusPage.visible)intellectusPage.refresh()})} }
-    Connections { target:cognitioDock; function onClosed(){Qt.callLater(function(){if(intellectusPage.visible)intellectusPage.refresh()})} }
-    Connections { target:orchestraDock; function onClosed(){Qt.callLater(function(){if(intellectusPage.visible)intellectusPage.refresh()})} }
-
 
     RoundedHoverLabel {
         id: navigationHoverLabel
@@ -1586,137 +1229,72 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+1"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("overview")
     }
     Shortcut {
         sequence: "Ctrl+2"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("forge")
     }
     Shortcut {
         sequence: "Ctrl+3"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("explore")
     }
     Shortcut {
         sequence: "Ctrl+4"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("orchestrate")
     }
     Shortcut {
         sequence: "Ctrl+5"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("files")
     }
     Shortcut {
         sequence: "Ctrl+6"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("agents")
     }
     Shortcut {
         sequence: "Ctrl+7"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("monitoring")
     }
     Shortcut {
         sequence: "Ctrl+8"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("settings")
     }
     Shortcut {
         sequence: "Ctrl+K"
-        enabled: !window.navigationModal
-        onActivated: window.openGenius("")
-    }
-    Shortcut {
-        sequence: "Ctrl+F"
-        enabled: forgePage.canFind && !window.navigationModal && !commandPalette.visible
-            && !chatHistoryPanel.renameSessionId && !window.terminalWindowOpen && !window.chatWindowOpen
-        onActivated: forgePage.openFind()
-    }
-    Shortcut {
-        sequence: "Ctrl+H"
-        enabled: !window.navigationModal && !commandPalette.visible && !chatHistoryPanel.renameSessionId
-        onActivated: {
-            window.focusWorkspace = false
-            window.chatHistoryVisible = true
-            chatHistoryPanel.focusSearch()
-        }
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+K"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.openSynapse(0,false)
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+J"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.openCognitio()
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+O"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.openOpus()
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+I"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.navigateTo("intellectus",false)
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+U"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.openUniversalis()
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+R"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.openOrchestra()
-    }
-    Shortcut {
-        sequence: "Ctrl+P"
-        enabled: !window.navigationModal
-        onActivated: window.openGenius("/")
-    }
-    Shortcut {
-        sequence: "Alt+Left"
-        enabled: !window.navigationModal && !commandPalette.visible && window.canGoBack
-        onActivated: window.traverseNavigation(-1)
-    }
-    Shortcut {
-        sequence: "Alt+Right"
-        enabled: !window.navigationModal && !commandPalette.visible && window.canGoForward
-        onActivated: window.traverseNavigation(1)
-    }
-    Shortcut {
-        sequence: "Ctrl+Shift+L"
-        enabled: !window.navigationModal && !commandPalette.visible
-        onActivated: window.toggleFocusWorkspace()
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        onActivated: commandPalette.open()
     }
     Shortcut {
         sequence: "Ctrl+L"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("forge")
     }
     Shortcut {
-        sequence: "Ctrl+Shift+T"
-        enabled: !window.navigationModal && !commandPalette.visible
+        sequence: "Ctrl+Shift+J"
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.toggleTerminalWindow()
     }
     Shortcut {
         sequence: "Ctrl+Shift+C"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.toggleChatWindow()
     }
     Shortcut {
         sequence: "Ctrl+Shift+F"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("files")
     }
     Shortcut {
         sequence: "Ctrl+N"
-        enabled: !bridge.running && bridge.attachments.length === 0 && !bridge.synapseDraftPending && !bridge.floatingDraftPending && !window.navigationModal && !commandPalette.visible
+        enabled: !bridge.running && !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: {
             bridge.newChat()
             window.navigateTo("forge")
@@ -1724,7 +1302,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+/"
-        enabled: !window.navigationModal && !commandPalette.visible
+        enabled: !goalHistoryDialog.visible
         onActivated: keyboardHelpPopup.open()
     }
 
@@ -1737,15 +1315,9 @@ ApplicationWindow {
         energyLevel: window.organismEnergy
         energyColor: window.organismAccent
         secondaryEnergyColor: window.organismSecondary
-        railWidth: window.aureaComposition ? 0 : chatHistoryPanel.width
+        railWidth: chatHistoryPanel.width
         motionEnabled: bridge.motionEnabled
         visualSettings: window.jubileeVisualSettings
-        workMode: window.activePage
-        organismState: window.organismState
-        lifecycleMarks: bridge.jubileeActivity || []
-        semanticActivity: window.semanticActivity
-        typing: taskComposer.visible && taskComposer.inputField.activeFocus
-        reading: window.activePage === "forge" && forgePage.readingTranscript
     }
 
     ColumnLayout {
@@ -1801,9 +1373,9 @@ ApplicationWindow {
                 Repeater {
                     id: topNavigationItems
                     model: [
-                        { key: "overview", label: "Обзор", labelEn: "Overview", glyph: "\uE80F", fallback: "⌂", shortcut: "Ctrl+1" },
-                        { key: "monitoring", label: "Мониторинг", labelEn: "Monitoring", glyph: "\uE9D9", fallback: "▥", shortcut: "Ctrl+7" },
-                        { key: "settings", label: "Настройки", labelEn: "Settings", glyph: "\uE713", fallback: "⚙", shortcut: "Ctrl+8" }
+                        { key: "overview", label: "Обзор", labelEn: "Overview", glyph: "\uE80F", shortcut: "Ctrl+1" },
+                        { key: "monitoring", label: "Мониторинг", labelEn: "Monitoring", glyph: "\uE9D9", shortcut: "Ctrl+7" },
+                        { key: "settings", label: "Настройки", labelEn: "Settings", glyph: "\uE713", shortcut: "Ctrl+8" }
                     ]
                     delegate: Button {
                         id: topNavigationButton
@@ -1822,12 +1394,10 @@ ApplicationWindow {
                             radius: themeTokens.radiusControl
                             color: navActive ? themeTokens.navActive
                                 : parent.hovered ? themeTokens.surface2 : "transparent"
-                            border.color: parent.visualFocus ? themeTokens.primaryInk
-                                : navActive ? themeTokens.lineStrong : "transparent"
-                            border.width: parent.visualFocus ? 2 : 1
+                            border.color: navActive ? themeTokens.lineStrong : "transparent"
                         }
                         contentItem: Text {
-                            text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? modelData.glyph : modelData.fallback
+                            text: modelData.glyph
                             color: navActive ? themeTokens.navGlow : themeTokens.railInk2
                             font.family: bridge.iconFontFamily
                             font.pixelSize: Math.round(21 * window.textScale)
@@ -1848,20 +1418,17 @@ ApplicationWindow {
                     font.family: themeTokens.mono
                     font.pixelSize: Math.round(11.5 * window.textScale)
                     elide: Text.ElideMiddle
-                    Layout.maximumWidth: window.width > 1320 ? 220 : 96
-                    Layout.minimumWidth: 24
+                    Layout.maximumWidth: 320
                 }
                 Button {
                     objectName: "commandSearchButton"
-                    Layout.preferredWidth: window.width > 1320 ? 190 : 32
+                    visible: window.width > 1200
+                    Layout.preferredWidth: 220
                     Layout.preferredHeight: 28
-                    text: window.width > 1320 ? window.tr("Поиск и команды · Ctrl+K", "Search and commands · Ctrl+K") : "⌕"
-                    Accessible.name: window.tr("Поиск и команды · Ctrl+K", "Search and commands · Ctrl+K")
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
-                    onClicked: window.openGenius("")
+                    text: window.tr("Поиск и команды   Ctrl+K", "Search and commands   Ctrl+K")
+                    onClicked: commandPalette.open()
                     background: Rectangle { radius: themeTokens.radiusPill; color: themeTokens.surface; border.color: themeTokens.line }
-                    contentItem: Text { text: parent.text; color: themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round((window.width > 1320 ? 10 : 18) * window.textScale); horizontalAlignment: window.width > 1320 ? Text.AlignLeft : Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: window.width > 1320 ? 9 : 0 }
+                    contentItem: Text { text: parent.text; color: themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round(9.5 * window.textScale); horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 12 }
                 }
                 Item { Layout.fillWidth: true }
                 Rectangle {
@@ -1881,10 +1448,9 @@ ApplicationWindow {
                     objectName: "modelSelectorButton"
                     Layout.preferredHeight: 28
                     Layout.preferredWidth: Math.min(164, Math.max(108, modelNameLabel.implicitWidth + 28))
-                    Accessible.name: window.tr("Выбрать рабочую модель", "Choose the working model") + " · " + bridge.modelName
-                    Accessible.description: catalogFeedback.text
+                    Accessible.name: window.tr("Выбрать рабочую модель", "Choose the working model")
                     ToolTip.visible: hovered
-                    ToolTip.text: catalogFeedback.text
+                    ToolTip.text: window.tr("Рабочая модель", "Working model")
                     onClicked: modelPickerPopup.open()
                     background: Rectangle {
                         radius: themeTokens.radiusControl
@@ -1898,7 +1464,6 @@ ApplicationWindow {
                         spacing: 5
                         Text {
                             id: modelNameLabel
-                            textFormat: Text.PlainText
                             text: bridge.modelName
                             color: themeTokens.graphite
                             font.family: themeTokens.mono
@@ -2025,7 +1590,7 @@ ApplicationWindow {
                     objectName: "floatingTerminalButton"
                     Accessible.name: window.tr("Открыть плавающую консоль", "Open floating terminal")
                     ToolTip.visible: hovered
-                    ToolTip.text: window.tr("Консоль проекта · Ctrl+Shift+T", "Project terminal · Ctrl+Shift+T")
+                    ToolTip.text: window.tr("Консоль проекта · Ctrl+Shift+J", "Project terminal · Ctrl+Shift+J")
                     text: ">_"
                     onClicked: window.toggleTerminalWindow()
                     Layout.preferredWidth: 36
@@ -2062,6 +1627,7 @@ ApplicationWindow {
                     Accessible.name: window.tr("Открыть плавающий чат", "Open floating chat")
                     ToolTip.visible: hovered
                     ToolTip.text: window.tr("Чат и задачи · Ctrl+Shift+C", "Chat and tasks · Ctrl+Shift+C")
+                    text: "\uE8BD"
                     onClicked: window.toggleChatWindow()
                     Layout.preferredWidth: 30
                     Layout.preferredHeight: 26
@@ -2070,28 +1636,19 @@ ApplicationWindow {
                         color: window.chatWindowOpen ? themeTokens.primaryTint : themeTokens.surface
                         border.color: window.chatWindowOpen ? themeTokens.lineStrong : themeTokens.controlLine
                     }
-                    padding: 1
-                    contentItem: SmartIcon {
-                        kind: "chat"
-                        accent: themeTokens.aquaInk
-                        ring: "transparent"
+                    contentItem: Text {
+                        text: parent.text
+                        // A glyph is text: it is read, so it takes the ink token.
+                        color: themeTokens.aquaInk
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: Math.round(13 * window.textScale)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                     }
                 }
                 Button {
-                    objectName: "focusWorkspaceButton"
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 28
-                    text: window.focusWorkspace ? "◉" : "◎"
-                    Accessible.name: window.focusWorkspace ? window.tr("Выйти из режима фокуса", "Exit focus workspace") : window.tr("Режим фокуса", "Focus workspace")
-                    ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name + " · Ctrl+Shift+L"
-                    onClicked: window.toggleFocusWorkspace()
-                    background: Rectangle { radius: themeTokens.radiusControl; color: window.focusWorkspace ? themeTokens.primaryTint : themeTokens.surface; border.color: parent.activeFocus ? themeTokens.primary : themeTokens.controlLine }
-                    contentItem: Text { text: parent.text; color: themeTokens.ink; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.pixelSize: 17 }
-                }
-                Button {
                     objectName: "contextToggleButton"
-                    enabled: !window.focusWorkspace && window.width >= window.contextMinimumWindowWidth
+                    enabled: window.width >= window.contextMinimumWindowWidth
                     Accessible.name: window.contextVisible
                                     ? window.tr("Скрыть живой контекст", "Hide live context")
                                     : window.tr("Показать живой контекст", "Show live context")
@@ -2136,15 +1693,12 @@ ApplicationWindow {
         SplitView {
 
             id: shellSplit
-            Layout.leftMargin: window.aureaComposition ? window.compositionRhythm.gap : 0
-            Layout.rightMargin: window.aureaComposition ? window.compositionRhythm.gap : 0
-            Layout.topMargin: window.aureaComposition ? window.compositionRhythm.small : 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             orientation: Qt.Horizontal
             spacing: 0
             handle: Rectangle {
-                implicitWidth: window.aureaComposition ? window.compositionRhythm.gap : 4
+                implicitWidth: 4
                 implicitHeight: 8
                 color: "transparent"
                 radius: 4
@@ -2157,35 +1711,32 @@ ApplicationWindow {
                 }
             }
             onResizingChanged: {
-                if (!resizing && !window.focusWorkspace)
-                    bridge.saveShellLayout(window.effectiveHistoryVisible ? chatHistoryPanel.width : bridge.navigationPanelWidth,
-                        contextPane.visible ? contextPane.width : bridge.contextPanelWidth)
+                if (!resizing)
+                    bridge.saveShellLayout(chatHistoryPanel.width, contextPane.width)
             }
 
             ChatHistoryPanel {
                 id: chatHistoryPanel
                 objectName: "chatHistoryPanel"
-                SplitView.minimumWidth: window.effectiveHistoryVisible ? 180 : 38
-                SplitView.preferredWidth: window.effectiveHistoryVisible
+                SplitView.minimumWidth: window.chatHistoryVisible ? 180 : 38
+                SplitView.preferredWidth: window.chatHistoryVisible
                     ? Math.max(180, Math.min(340, bridge.navigationPanelWidth)) : 38
-                SplitView.maximumWidth: window.effectiveHistoryVisible ? 340 : 38
+                SplitView.maximumWidth: window.chatHistoryVisible ? 340 : 38
                 SplitView.fillHeight: true
                 language: window.lang
                 textScale: Math.min(window.textScale, 1.15) * window.densityScale
                 densityScale: window.densityScale
                 activePage: window.activePage
-                collapsed: !window.effectiveHistoryVisible
+                collapsed: !window.chatHistoryVisible
                 editorContents: filesPage.editorField.text
-                onChatOpened: window.navigateTo("forge")
                 onChooseProjectRequested: projectFolderDialog.open()
                 onNewChatRequested: {
-                    if (bridge.running || bridge.attachments.length || bridge.synapseDraftPending || bridge.floatingDraftPending) return
                     bridge.newChat()
                     window.navigateTo("forge")
                 }
                 onNavigateRequested: function(page) { window.navigateTo(page, false) }
                 onCollapseRequested: window.chatHistoryVisible = false
-                onExpandRequested: { window.focusWorkspace = false; window.chatHistoryVisible = true }
+                onExpandRequested: window.chatHistoryVisible = true
                 onHoverLabelChanged: function(target, label, active) {
                     window.setNavigationHover(target, label, active)
                 }
@@ -2197,83 +1748,58 @@ ApplicationWindow {
                 SplitView.minimumWidth: 430
                 SplitView.fillWidth: true
                 SplitView.fillHeight: true
-                spacing: window.aureaComposition ? window.compositionRhythm.gap : (window.activePage === "overview" && window.height < 860 ? 6 : 9) * window.densityScale
+                spacing: (window.activePage === "overview" && window.height < 860 ? 6 : 9)
+                    * window.densityScale
 
                 Item {
                     id: pageHeading
                     objectName: "pageHeading"
                     Layout.fillWidth: true
-                    Layout.leftMargin: window.aureaComposition ? 0 : window.activePage === "overview" ? 0 : 24 * window.densityScale
-                    Layout.rightMargin: window.aureaComposition ? 0 : window.activePage === "overview" ? 0 : 24 * window.densityScale
+                    Layout.leftMargin: 24 * window.densityScale
+                    Layout.rightMargin: 24 * window.densityScale
                     Layout.topMargin: window.activePage === "forge" ? 4 * window.densityScale
                         : (window.activePage === "overview" && window.height < 860 ? 4
                             : window.activePage === "overview" && window.height < 900 ? 6 : 12)
                         * window.densityScale
-                    Layout.preferredHeight: window.activePage === "overview"
-                        ? overviewHero.implicitHeight
-                        : pageHeadingRow.implicitHeight
+                    Layout.preferredHeight: pageHeadingRow.implicitHeight
+                        + (window.activePage === "overview"
+                            ? (window.height < 860 ? 6 : window.height < 900 ? 10 : 16)
+                                * window.densityScale : 0)
 
                     GlassCard {
                         anchors.fill: parent
-                        visible: themeTokens.jubileeTheme && (window.activePage === "forge" || (window.materialDesign && window.activePage !== "overview"))
-                        materialRole: window.materialPageRole
-                        surface: window.materialDesign || window.aureaComposition ? "transparent" : "#780A1F2D"
+                        visible: window.activePage === "overview"
                         glass: true
                         inset: 0
-                    }
-
-                    HeroStrip {
-                        id: overviewHero
-                        objectName: "overviewHeroStrip"
-                        anchors.fill: parent
-                        visible: window.activePage === "overview"
-                        host: window
-                        tokens: themeTokens
-                        eyebrow: window.pageEyebrow
-                        title: window.pageTitle
-                        subtitle: window.pageSubtitle
-                        micro: bridge.projectName + " · "
-                            + bridge.files.length + window.tr(" файлов", " files")
-                        language: window.lang
-                        phase: window.overviewPhase
-                        phaseLabel: window.overviewPhaseLabel
-                        actionText: window.tr("Новая задача", "New task")
-                        textScale: window.textScale
-                        densityScale: window.densityScale
-                        light: bridge.isLightTheme
-                        motionEnabled: bridge.motionEnabled && window.jubileeVisualSettings.motion !== false
-                        onActionRequested: taskComposer.inputField.forceActiveFocus()
                     }
 
                     RowLayout {
                         id: pageHeadingRow
                         anchors.fill: parent
-                        visible: window.activePage !== "overview"
-                        anchors.leftMargin: window.aureaComposition ? window.compositionRhythm.inset : window.activePage === "overview" ? 12 : 0
-                        anchors.rightMargin: window.aureaComposition ? window.compositionRhythm.inset : window.activePage === "overview" ? 12 : 0
+                        anchors.leftMargin: window.activePage === "overview" ? 12 : 0
+                        anchors.rightMargin: window.activePage === "overview" ? 12 : 0
                         spacing: 18 * window.densityScale
 
                         ColumnLayout {
-                            objectName: "forgeHeadingText"
                             Layout.fillWidth: true
                             spacing: 0 * window.densityScale
                             Text {
                                 text: window.pageEyebrow
                                 color: themeTokens.ink3
                                 font.family: themeTokens.mono
-                                font.pixelSize: window.materialDesign ? Materia.typeSize("eyebrow",window.textScale,false) : Math.round(9.5 * window.textScale)
-                                font.letterSpacing: window.materialDesign ? 1.0 : 1.6
+                                font.pixelSize: Math.round(9.5 * window.textScale)
+                                font.letterSpacing: 1.6
                                 font.capitalization: Font.AllUppercase
                             }
                             Text {
                                 text: window.pageTitle
-                                textFormat: window.materialDesign ? Text.PlainText : Text.RichText
+                                textFormat: Text.RichText
                                 color: themeTokens.ink
                                 font.family: themeTokens.display
-                                font.pixelSize: window.materialDesign ? Materia.typeSize("title",window.textScale,window.width < 1280) : Math.round((window.activePage === "forge" ? (window.aureaComposition ? 26 : 21) : 32)
+                                font.pixelSize: Math.round((window.activePage === "forge" ? 21 : 32)
                                     * window.textScale)
                                 font.bold: true
-                                font.letterSpacing: window.materialDesign ? -0.35 : -0.8
+                                font.letterSpacing: -0.8
                                 wrapMode: Text.WordWrap
                                 maximumLineCount: 2
                                 elide: Text.ElideRight
@@ -2298,7 +1824,8 @@ ApplicationWindow {
                             spacing: 6 * window.densityScale
                             Item {
                                 id: overviewCoreStage
-                                visible: window.activePage === "forge"
+                                visible: (window.activePage === "overview"
+                                    || window.activePage === "forge")
                                     && mainWorkspacePane.width >= 700
                                     && window.height >= 760
                                 Layout.preferredWidth: visible
@@ -2326,14 +1853,13 @@ ApplicationWindow {
                                     objectName: "overviewLivingCore"
                                     anchors.centerIn: parent
                                     width: Math.min(parent.width * (window.activePage === "forge" ? 0.54 : 0.66),
-                                        parent.height * (window.sculptedAnatomy ? .86 : window.activePage === "forge" ? 1.12 : 1.35))
+                                        parent.height * (window.activePage === "forge" ? 1.12 : 1.35))
                                     height: width
                                     organismState: window.organismState
                                     energy: window.organismEnergy
-                                    visualEmphasis: window.coreEmphasis("hero")
                                     active: window.activePage === "overview" || window.activePage === "forge"
-                                    motionEnabled: bridge.motionEnabled && window.jubileeVisualSettings.motion !== false
-                                    accent: window.coreAccent
+                                    motionEnabled: bridge.motionEnabled
+                                    accent: window.organismAccent
                                     secondary: window.organismSecondary
                                     Accessible.name: window.tr("GigaCore · ", "GigaCore · ") + window.organismStateLabel
                                     ToolTip.visible: coreStateHover.hovered
@@ -2347,9 +1873,7 @@ ApplicationWindow {
                                     delegate: Button {
                                         required property var modelData
                                         required property int index
-                                        id: overviewAgent
                                         objectName: "overviewTaskAgent_" + index
-                                        readonly property var identity: Anatomy.agentIdentity(modelData)
                                         readonly property real orbitAngle: -Math.PI / 2
                                             + (Math.PI * 2 * index / Math.max(1, overviewTaskAgents.count))
                                         x: parent.width / 2 + Math.cos(orbitAngle) * parent.width * 0.42 - width / 2
@@ -2367,29 +1891,18 @@ ApplicationWindow {
                                         background: Rectangle {
                                             radius: width / 2
                                             color: themeTokens.surface3
-                                            border.color: window.sculptedAnatomy ? Qt.color(overviewAgent.identity.color) : modelData.statusColor || themeTokens.mint
+                                            border.color: modelData.statusColor || themeTokens.mint
                                             border.width: 1
                                         }
-                                        contentItem: Item {
-                                            SmartIcon {
-                                                anchors.fill: parent
-                                                visible: !window.sculptedAnatomy
-                                                kind: "subagents"
-                                                accent: overviewAgent.modelData.statusColor || themeTokens.mint
-                                                selected: true
-                                                ring: "transparent"
-                                            }
-                                            AgentGlyph {
-                                                anchors.fill: parent
-                                                anchors.margins: 2
-                                                visible: window.sculptedAnatomy
-                                                agent: overviewAgent.modelData
-                                            }
+                                        contentItem: SmartIcon {
+                                            kind: "subagents"
+                                            accent: modelData.statusColor || themeTokens.mint
+                                            selected: true
+                                            ring: "transparent"
                                         }
                                         Rectangle {
                                             anchors.right: parent.right
                                             anchors.top: parent.top
-                                            visible: !window.sculptedAnatomy
                                             width: 6 * window.densityScale
                                             height: width
                                             radius: width / 2
@@ -2397,27 +1910,13 @@ ApplicationWindow {
                                             border.color: themeTokens.field
                                             border.width: 1
                                         }
-                                        Rectangle {
-                                            visible: window.sculptedAnatomy
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            width: 10 * window.densityScale
-                                            height: width
-                                            radius: width/2
-                                            color: themeTokens.field
-                                            AgentGlyph {
-                                                anchors.fill: parent
-                                                agent: overviewAgent.modelData
-                                                statusMarker: true
-                                                statusColor: overviewAgent.modelData.statusColor || themeTokens.mint
-                                            }
-                                        }
                                     }
                                 }
                             }
                             Text {
                                 objectName: "overviewTeamStatus"
-                                visible: window.activePage === "forge"
+                                visible: window.activePage === "overview"
+                                    || window.activePage === "forge"
                                 text: overviewPage.taskParticipants.length === 1
                                     ? String(overviewPage.taskParticipants[0].name || "Agent") + " · "
                                         + String(overviewPage.taskParticipants[0].status || "")
@@ -2429,13 +1928,40 @@ ApplicationWindow {
                                     ? overviewPage.taskParticipants[0].statusColor || themeTokens.mint
                                     : window.organismAccent
                                 font.family: themeTokens.mono
-                                font.pixelSize: Math.round((window.aureaComposition ? 10 : 8.5) * window.textScale)
+                                font.pixelSize: Math.round(8.5 * window.textScale)
                                 font.letterSpacing: 0.45
                                 font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                                 Layout.topMargin: -2 * window.densityScale
+                            }
+                            Button {
+                                objectName: "overviewNewTaskButton"
+                                visible: window.activePage === "overview"
+                                text: window.tr("Новая задача", "New task")
+                                Accessible.name: window.tr("Перейти к вводу новой задачи", "Focus the new task field")
+                                onClicked: taskComposer.inputField.forceActiveFocus()
+                                Layout.preferredHeight: 32
+                                background: Rectangle {
+                                    radius: themeTokens.radiusControl
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: themeTokens.primary }
+                                        GradientStop { position: 1.0; color: themeTokens.primaryDeep }
+                                    }
+                                    border.color: parent.activeFocus ? themeTokens.ink : "transparent"
+                                    border.width: parent.activeFocus ? 2 : 0
+                                }
+                                contentItem: Text {
+                                    text: parent.text
+                                    color: themeTokens.actionInk
+                                    font.pixelSize: Math.round(11 * window.textScale)
+                                    font.bold: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    leftPadding: 12
+                                    rightPadding: 12
+                                }
                             }
                         }
                     }
@@ -2489,14 +2015,6 @@ ApplicationWindow {
                     color: themeTokens.line
                 }
 
-                IntellectusShelf {
-                    host:window
-                    visible: !window.focusWorkspace || window.activePage === "intellectus"
-                    Layout.fillWidth:true
-                    Layout.leftMargin:8; Layout.rightMargin:8
-                    Layout.preferredHeight:visible?32:0
-                }
-                Label { visible:!!window.intellectusNotice; Layout.fillWidth:true; Layout.leftMargin:8; color:themeTokens.ink2; text:window.intellectusNotice; textFormat:Text.PlainText; wrapMode:Text.Wrap }
                 TaskWorkspaceTabs {
                     id: persistentTaskWorkspaceTabs
                     objectName: "persistentTaskWorkspaceTabs"
@@ -2516,35 +2034,16 @@ ApplicationWindow {
                     id: pageStack
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.leftMargin: window.aureaComposition ? 0 : 20 * window.densityScale
-                    Layout.rightMargin: window.aureaComposition ? 0 : 20 * window.densityScale
-                    currentIndex: Math.max(0, ["overview", "forge", "agents", "monitoring", "settings", "files", "explore", "orchestrate", "intellectus"].indexOf(window.activePage))
+                    Layout.leftMargin: 20 * window.densityScale
+                    Layout.rightMargin: 20 * window.densityScale
+                    currentIndex: Math.max(0, ["overview", "forge", "agents", "monitoring", "settings", "files", "explore", "orchestrate"].indexOf(window.activePage))
                     opacity: 1
                     Behavior on opacity {
-                        enabled: !window.temporalDesign
                         NumberAnimation { duration: bridge.motionEnabled ? 170 : 0; easing.type: Easing.OutCubic }
                     }
-                    NumberAnimation {
-                        id: tempoPageArrival
-                        target: pageStack; property: "opacity"
-                        from: 0.94; to: 1; duration: 190
-                        easing.type: Easing.OutCubic
-                    }
-                    Connections {
-                        target: window
-                        function onTempoMotionChanged() {
-                            if (!window.tempoMotion) {
-                                if (tempoPageArrival) tempoPageArrival.stop()
-                                pageStack.opacity = 1
-                            }
-                        }
-                    }
                     onCurrentIndexChanged: {
-                        if (window.temporalDesign) {
-                            if (window.tempoMotion && tempoPageArrival) tempoPageArrival.restart()
+                        if (!bridge.motionEnabled)
                             return
-                        }
-                        if (!bridge.motionEnabled) return
                         opacity = 0.86
                         Qt.callLater(function() { pageStack.opacity = 1 })
                     }
@@ -2605,7 +2104,10 @@ ApplicationWindow {
                         language: window.lang
                         textScale: window.textScale
                         densityScale: window.densityScale
-                        onSourceRequested: function(path) { window.openProjectFile(path) }
+                        onSourceRequested: function(path) {
+                            bridge.requestOpenFile(path, filesPage.editorField.text)
+                            window.navigateTo("files", false)
+                        }
                     }
                     OrchestratePage {
                         id: orchestratePage
@@ -2613,12 +2115,6 @@ ApplicationWindow {
                         textScale: window.textScale
                         onOpenChatRequested: window.navigateTo("forge", false)
                         onHistoryRequested: goalHistoryDialog.open()
-                    }
-                    IntellectusPage {
-                        id: intellectusPage
-                        host:window
-                        Layout.fillWidth:true
-                        Layout.fillHeight:true
                     }
                 }
 
@@ -2633,10 +2129,7 @@ ApplicationWindow {
                         bridge.refreshGoalHistory()
                         goalHistoryDialog.open()
                     }
-                    onPromptEdited: {
-                        bridge.setSynapseDraftPending(!!taskComposer.inputField.text.trim())
-                        workspaceIntentTimer.restart()
-                    }
+                    onPromptEdited: workspaceIntentTimer.restart()
                 }
             }
 
@@ -2699,14 +2192,53 @@ ApplicationWindow {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 18
-        width: Math.min(window.width - 64, 680)
-        height: Math.min(window.height - 92, 610)
+        padding: 12
+        width: Math.min(window.width * 0.55, 560)
+        height: Math.min(window.height * 0.72, 560)
         anchors.centerIn: parent
-        Overlay.modal: Rectangle { color: "#98040912" }
+        Overlay.modal: Rectangle { color: "#3A04100C" }
         background: Rectangle { radius: themeTokens.radius; color: themeTokens.surface2; border.color: themeTokens.lineStrong }
-        property string initialQuery: ""
-        property var results: ({rows: [], total: 0, scope: "all"})
+        onOpened: { commandSearch.clear(); Qt.callLater(function() { commandSearch.forceActiveFocus() }) }
+        contentItem: ColumnLayout {
+            spacing: 8 * window.densityScale
+            TextField {
+                id: commandSearch
+                Layout.fillWidth: true
+                Layout.preferredHeight: 42 * window.densityScale
+                placeholderText: window.tr("Перейти к разделу или действию…", "Go to a page or action…")
+                selectByMouse: true
+                color: themeTokens.ink
+                placeholderTextColor: themeTokens.ink3
+                font.family: themeTokens.text
+                font.pixelSize: Math.round(12 * window.textScale)
+                background: Rectangle { radius: themeTokens.radiusControl; color: themeTokens.surface; border.color: commandSearch.activeFocus ? themeTokens.primary : themeTokens.controlLine }
+                onTextChanged: commandResults.model = commandPalette.commandItems.filter(function(item) {
+                    const label = window.lang === "en" ? item.en : item.ru
+                    const query = commandSearch.text.trim().toLowerCase()
+                    return !query || label.toLowerCase().indexOf(query) >= 0
+                })
+                Keys.onReturnPressed: if (commandResults.count > 0) window.runCommand(commandResults.model[0].id)
+            }
+            ListView {
+                id: commandResults
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: commandPalette.commandItems
+                delegate: Button {
+                    required property var modelData
+                    width: commandResults.width
+                    height: 42 * window.densityScale
+                    text: window.lang === "en" ? modelData.en : modelData.ru
+                    onClicked: window.runCommand(modelData.id)
+                    background: Rectangle { radius: themeTokens.radiusControl; color: parent.hovered ? themeTokens.primaryTint : "transparent"; border.color: parent.hovered ? themeTokens.line : "transparent" }
+                    contentItem: RowLayout {
+                        Text { text: parent.parent.text; color: themeTokens.ink; font.family: themeTokens.text; font.pixelSize: Math.round(11 * window.textScale); Layout.fillWidth: true }
+                        Text { text: modelData.key; color: themeTokens.ink4; font.family: themeTokens.mono; font.pixelSize: Math.round(9 * window.textScale) }
+                    }
+                }
+            }
+        }
         property var commandItems: [
             { id: "overview", ru: "Обзор", en: "Overview", key: "Ctrl+1" },
             { id: "forge", ru: "Чат · история диалогов", en: "Chat · conversation history", key: "Ctrl+2" },
@@ -2716,145 +2248,13 @@ ApplicationWindow {
             { id: "agents", ru: "Агенты", en: "Agents", key: "Ctrl+6" },
             { id: "monitoring", ru: "Мониторинг", en: "Monitoring", key: "Ctrl+7" },
             { id: "settings", ru: "Настройки", en: "Settings", key: "Ctrl+8" },
-            { id: "intellectus", ru: "INTELLECTUS · единое пространство", en: "INTELLECTUS · unified workspace", key: "Ctrl+Shift+I", aliases: "проект вкладки материалы сессии project tabs materials sessions" },
-            { id: "universalis", ru: "UNIVERSALIS · живой холст", en: "UNIVERSALIS · living canvas", key: "Ctrl+Shift+U", aliases: "холст рядом сравнение материалы canvas side by side" },
-            { id: "orchestra", ru: "ORCHESTRA · управление запуском", en: "ORCHESTRA · execution and review", key: "Ctrl+Shift+R", aliases: "исполнение проверка версии агенты execution review versions agents" },
-            { id: "opusBoard", ru: "OPUS · мастерская проекта", en: "OPUS · project atelier", key: "Ctrl+Shift+O", aliases: "задачи зависимости решения артефакты mission tasks dependencies artifacts decisions" },
-            { id: "cognitioLibrary", ru: "COGNITIO · библиотека сессий", en: "COGNITIO · workspace library", key: "Ctrl+Shift+J", aliases: "черновик шаблон закладка draft template bookmark" },
-            { id: "synapseContext", ru: "SYNAPSE · контекст задачи", en: "SYNAPSE · task context", key: "Ctrl+Shift+K", aliases: "вложения attach" },
-            { id: "synapseCompose", ru: "SYNAPSE · постановка задачи", en: "SYNAPSE · compose task", aliases: "шаблон draft" },
-            { id: "synapseObserve", ru: "SYNAPSE · наблюдение за задачей", en: "SYNAPSE · task observatory" },
-            { id: "synapseKnowledge", ru: "SYNAPSE · связи знаний", en: "SYNAPSE · knowledge nexus" },
             { id: "focusTask", ru: "Перейти к вводу задачи", en: "Focus task composer", key: "Ctrl+L" },
-            { id: "focusWorkspace", ru: window.focusWorkspace ? "Выйти из режима фокуса" : "Режим фокуса", en: window.focusWorkspace ? "Exit focus workspace" : "Focus workspace", key: "Ctrl+Shift+L", aliases: "zen distraction концентрация" },
-            { id: "back", ru: "Предыдущий раздел", en: "Previous workspace", key: "Alt+Left", disabled: !window.canGoBack },
-            { id: "forward", ru: "Следующий раздел", en: "Next workspace", key: "Alt+Right", disabled: !window.canGoForward },
-            { id: "library", ru: "Библиотека знаний", en: "Knowledge library", aliases: "источники sources memory память" },
-            { id: "goalHistory", ru: "История целей", en: "Goal history" },
-            { id: "currentFile", ru: "Вернуться к открытому файлу", en: "Return to open file", aliases: bridge.openPath, disabled: !bridge.openPath },
-            { id: "refreshFiles", ru: "Обновить список файлов", en: "Refresh file index" },
-            { id: "projectSearch", ru: "Поиск по содержимому проекта", en: "Search project contents", aliases: "grep текст" },
-            { id: "newChat", ru: "Новый чат", en: "New chat", key: "Ctrl+N", disabled: bridge.running || bridge.attachments.length > 0 || bridge.synapseDraftPending || bridge.floatingDraftPending },
-            { id: "toggleChat", ru: "Плавающий чат", en: "Floating chat", key: "Ctrl+Shift+C" },
-            { id: "toggleTerminal", ru: "Консоль проекта", en: "Project terminal", key: "Ctrl+Shift+T" },
+            { id: "newChat", ru: "Новый чат", en: "New chat", key: "Ctrl+N" },
+            { id: "toggleChat", ru: "Открыть плавающий чат", en: "Open floating chat", key: "Ctrl+Shift+C" },
+            { id: "toggleTerminal", ru: "Открыть консоль проекта", en: "Open project terminal", key: "Ctrl+Shift+J" },
             { id: "theme", ru: "Сменить тему", en: "Cycle theme", key: "" },
             { id: "help", ru: "Сочетания клавиш", en: "Keyboard shortcuts", key: "Ctrl+/" }
         ]
-        readonly property var liveIndex: visible ? Genius.index(commandItems, bridge.files, bridge.chatSessions, bridge.agents, bridge.researchLibrary, bridge.researchTopics, bridge.running, window.lang, {page:window.activePage,running:bridge.running,openPath:bridge.openPath,dirty:!!bridge.openPath && filesPage.editorField.text !== bridge.savedEditorContents,staged:bridge.attachments.length>0 || bridge.synapseDraftPending || bridge.floatingDraftPending}) : []
-        function refreshResults(preserveSelection) {
-            const previous = preserveSelection && commandResults.currentIndex >= 0 ? results.rows[commandResults.currentIndex] : null
-            results = Genius.search(liveIndex, commandSearch.text, 60)
-            let index = previous ? results.rows.findIndex(function(r) { return r.id === previous.id && !r.disabled }) : -1
-            commandResults.currentIndex = index >= 0 ? index : Genius.nextEnabled(results.rows, -1, 1)
-            if (commandResults.currentIndex >= 0) commandResults.positionViewAtIndex(commandResults.currentIndex, ListView.Contain)
-        }
-        function advance(delta) {
-            commandResults.currentIndex = Genius.nextEnabled(results.rows, commandResults.currentIndex, delta)
-            if (commandResults.currentIndex >= 0) commandResults.positionViewAtIndex(commandResults.currentIndex, ListView.Contain)
-        }
-        function activate() { if (commandResults.currentIndex >= 0) window.runGenius(results.rows[commandResults.currentIndex]) }
-        function kindLabel(kind) {
-            const labels = {command:window.tr("КОМАНДА", "COMMAND"),file:window.tr("ФАЙЛ", "FILE"),chat:window.tr("ДИАЛОГ", "CHAT"),agent:window.tr("АГЕНТ", "AGENT"),knowledge:window.tr("ЗНАНИЯ", "KNOWLEDGE")}
-            return labels[kind] || ""
-        }
-        onLiveIndexChanged: if (visible) indexRefresh.restart()
-        Timer { id: indexRefresh; interval: 80; repeat: false; onTriggered: if (commandPalette.visible) commandPalette.refreshResults(true) }
-        onOpened: {
-            commandSearch.text = initialQuery
-            refreshResults(false)
-            Qt.callLater(function() { if (commandPalette.visible) { commandSearch.forceActiveFocus(); commandSearch.cursorPosition = commandSearch.length } })
-        }
-        contentItem: ColumnLayout {
-            spacing: 9 * window.densityScale
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "GENIUS"; color: themeTokens.primary; font.family: themeTokens.display; font.letterSpacing: 2; font.bold: true; font.pixelSize: Math.round(13 * window.textScale) }
-                Text { Layout.fillWidth: true; text: window.tr("Навигация по проекту", "Workspace navigator"); color: themeTokens.ink2; font.pixelSize: Math.round(12 * window.textScale); elide: Text.ElideRight }
-                Button { text: "Esc"; Accessible.name: window.tr("Закрыть поиск", "Close search"); onClicked: commandPalette.close() }
-            }
-            TextField {
-                id: commandSearch
-                objectName: "geniusSearchInput"
-                Layout.fillWidth: true
-                Layout.preferredHeight: 46 * window.densityScale
-                placeholderText: window.tr("Файл, диалог, агент или команда…", "File, conversation, agent or command…")
-                selectByMouse: true
-                color: themeTokens.ink
-                placeholderTextColor: themeTokens.ink3
-                font.family: themeTokens.text
-                font.pixelSize: Math.round(14 * window.textScale)
-                background: Rectangle { radius: themeTokens.radiusControl; color: themeTokens.surface; border.color: commandSearch.activeFocus ? themeTokens.primary : themeTokens.controlLine }
-                onTextChanged: if (commandPalette.visible) commandPalette.refreshResults(false)
-                Keys.onDownPressed: function(event) { commandPalette.advance(1); event.accepted = true }
-                Keys.onUpPressed: function(event) { commandPalette.advance(-1); event.accepted = true }
-                Keys.onReturnPressed: function(event) { commandPalette.activate(); event.accepted = true }
-                Keys.onEnterPressed: function(event) { commandPalette.activate(); event.accepted = true }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 4
-                Repeater {
-                    model: [{prefix:"",scope:"all",ru:"Все",en:"All"},{prefix:">",scope:"command",ru:"Команды",en:"Actions"},{prefix:"/",scope:"file",ru:"Файлы",en:"Files"},{prefix:"@",scope:"chat",ru:"Чаты",en:"Chats"},{prefix:"#",scope:"agent",ru:"Агенты",en:"Agents"},{prefix:"~",scope:"knowledge",ru:"Знания",en:"Knowledge"}]
-                    delegate: Button {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 32 * window.densityScale
-                        text: (modelData.prefix ? modelData.prefix + " " : "") + (window.lang === "en" ? modelData.en : modelData.ru)
-                        onClicked: {
-                            const q = Genius.parse(commandSearch.text).query
-                            commandSearch.text = modelData.prefix + (q && modelData.prefix ? " " : "") + q
-                            commandSearch.forceActiveFocus()
-                            commandSearch.cursorPosition = commandSearch.length
-                        }
-                        background: Rectangle { radius: themeTokens.radiusControl; color: commandPalette.results.scope === modelData.scope ? themeTokens.primaryTint : themeTokens.surface; border.color: parent.activeFocus ? themeTokens.primary : themeTokens.controlLine }
-                        contentItem: Text { text: parent.text; color: themeTokens.ink; font.pixelSize: Math.round(11 * window.textScale); elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    }
-                }
-            }
-            Text {
-                Layout.fillWidth: true
-                text: window.tr("Локальные названия и метаданные · ", "Local names and metadata · ") + commandPalette.results.rows.length + " / " + commandPalette.results.total
-                color: themeTokens.ink3; font.pixelSize: Math.round(11 * window.textScale); elide: Text.ElideRight
-            }
-            Item {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                ListView {
-                    id: commandResults
-                    objectName: "geniusResults"
-                    anchors.fill: parent
-                    clip: true
-                    spacing: 2
-                    model: commandPalette.results.rows
-                    keyNavigationEnabled: false
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                    delegate: Button {
-                        id: resultRow
-                        required property var modelData
-                        required property int index
-                        width: commandResults.width - 10
-                        height: 54 * window.densityScale
-                        enabled: !modelData.disabled
-                        Accessible.name: modelData.title + " " + modelData.detail
-                        onClicked: window.runGenius(modelData)
-                        background: Rectangle { radius: themeTokens.radiusControl; color: resultRow.index === commandResults.currentIndex || resultRow.hovered ? themeTokens.primaryTint : "transparent"; border.color: resultRow.index === commandResults.currentIndex ? themeTokens.primary : "transparent" }
-                        contentItem: RowLayout {
-                            spacing: 10
-                            Rectangle { Layout.preferredWidth: 3; Layout.preferredHeight: 31; radius: 2; color: resultRow.index === commandResults.currentIndex ? themeTokens.primary : themeTokens.rule }
-                            ColumnLayout {
-                                Layout.fillWidth: true; spacing: 3
-                                Text { Layout.fillWidth: true; text: resultRow.modelData.title; textFormat: Text.PlainText; color: themeTokens.ink; font.family: themeTokens.text; font.pixelSize: Math.round(13 * window.textScale); font.bold: resultRow.index === commandResults.currentIndex; elide: Text.ElideRight }
-                                Text { Layout.fillWidth: true; text: resultRow.modelData.disabled ? window.tr("Недоступно сейчас", "Unavailable now") : (resultRow.modelData.detail || commandPalette.kindLabel(resultRow.modelData.kind)); textFormat: Text.PlainText; color: themeTokens.ink3; font.pixelSize: Math.round(10 * window.textScale); elide: Text.ElideMiddle }
-                            }
-                            Text { text: commandPalette.kindLabel(resultRow.modelData.kind); color: themeTokens.ink3; font.family: themeTokens.mono; font.pixelSize: Math.round(9 * window.textScale) }
-                        }
-                    }
-                }
-                Text { anchors.centerIn: parent; width: parent.width - 32; visible: commandResults.count === 0; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: window.tr("Ничего не найдено. Измените запрос или область поиска.", "No matches. Change the query or search scope."); color: themeTokens.ink3; font.pixelSize: Math.round(13 * window.textScale) }
-            }
-            Rectangle { Layout.fillWidth: true; height: 1; color: themeTokens.rule }
-            Text { Layout.fillWidth: true; text: window.tr("↑ ↓ выбрать   ·   Enter открыть   ·   Esc закрыть   ·   Ctrl+P файлы", "↑ ↓ select   ·   Enter open   ·   Esc close   ·   Ctrl+P files"); color: themeTokens.ink3; font.pixelSize: Math.round(10.5 * window.textScale); elide: Text.ElideRight }
-        }
     }
 
     Popup {
@@ -2904,15 +2304,9 @@ ApplicationWindow {
                 font.pixelSize: Math.round(11 * window.textScale)
                 Layout.fillWidth: true
             }
-            ScrollView {
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                contentWidth: availableWidth
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ColumnLayout {
-                    width: parent.width
-                    spacing: 4 * window.densityScale
+                spacing: 4 * window.densityScale
             Repeater {
                 model: [
                     { key: "Ctrl+1", action: "Обзор", actionEn: "Overview" },
@@ -2924,23 +2318,11 @@ ApplicationWindow {
                     { key: "Ctrl+7", action: "Мониторинг", actionEn: "Monitoring" },
                     { key: "Ctrl+8", action: "Настройки", actionEn: "Settings" },
                     { key: "Ctrl+K", action: "Поиск и команды", actionEn: "Search and commands" },
-                    { key: "Ctrl+H", action: "Поиск по названиям чатов", actionEn: "Search chat titles" },
-                    { key: "Ctrl+F", action: "В чате: поиск по загруженным сообщениям", actionEn: "In chat: find in loaded messages" },
-                    { key: "↑ ↓ / Enter / F2 / Esc", action: "В истории: выбрать / открыть / переименовать / очистить поиск", actionEn: "History: select / open / rename / clear search" },
-                    { key: "Ctrl+Shift+I", action: "INTELLECTUS · единое пространство", actionEn: "INTELLECTUS · unified workspace" },
-                    { key: "Ctrl+Shift+U", action: "UNIVERSALIS · живой холст", actionEn: "UNIVERSALIS · living canvas" },
-                    { key: "Ctrl+Shift+R", action: "ORCHESTRA · исполнение", actionEn: "ORCHESTRA · execution" },
-                    { key: "Ctrl+Shift+O", action: "OPUS · мастерская проекта", actionEn: "OPUS · project atelier" },
-                    { key: "Ctrl+Shift+J", action: "COGNITIO · библиотека сессий", actionEn: "COGNITIO · workspace library" },
-                    { key: "Ctrl+Shift+K", action: "SYNAPSE · контекст и постановка", actionEn: "SYNAPSE · context and composition" },
-                    { key: "Ctrl+P", action: "Быстрый поиск файлов", actionEn: "Quick file search" },
-                    { key: "Alt+← / →", action: "Назад / вперёд по разделам", actionEn: "Back / forward by workspace" },
-                    { key: "Ctrl+Shift+L", action: "Режим фокуса", actionEn: "Focus workspace" },
                     { key: "Ctrl+L", action: "Перейти к полю задачи", actionEn: "Focus task composer" },
                     { key: "Ctrl+Shift+F", action: "Найти файл", actionEn: "Find a file" },
                     { key: "Ctrl+N", action: "Новый чат", actionEn: "New chat" },
                     { key: "Ctrl+Shift+C", action: "Открыть плавающий чат", actionEn: "Open floating chat" },
-                    { key: "Ctrl+Shift+T", action: "Открыть консоль проекта", actionEn: "Open project terminal" },
+                    { key: "Ctrl+Shift+J", action: "Открыть консоль проекта", actionEn: "Open project terminal" },
                     { key: "Ctrl+S", action: "Сохранить файл в редакторе", actionEn: "Save file in the editor" },
                     { key: "Enter / Shift+Enter", action: "Отправить / новая строка", actionEn: "Send / new line" },
                     { key: "Ctrl+/", action: "Эта подсказка", actionEn: "This guide" }
@@ -2971,11 +2353,9 @@ ApplicationWindow {
                         font.family: themeTokens.text
                         font.pixelSize: Math.round(11 * window.textScale)
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
                     }
                 }
             }
-                }
             }
         }
     }
@@ -3467,23 +2847,15 @@ ApplicationWindow {
             return Math.max(12, Math.min(window.width - width - 12, point.x))
         }
         y: modelSelectorButton.mapToItem(window.contentItem, 0, modelSelectorButton.height).y + 6
-        property bool openingConnection: false
-        width: Math.min(window.width - 24, Math.max(328, 310 * window.textScale))
-        height: Math.min(window.height - y - 12,
-            catalogFeedback.implicitHeight + 78 + window.modelPickerChoices.length * 38
-            + (expandModels.visible ? 38 : 0) + (refreshModelsButton.visible ? 38 : 0))
-        padding: 12
-        focus: true
+        width: 276
+        height: Math.min(window.height - 70, Math.max(
+            184,
+            (window.modelPickerExpanded ? bridge.modelChoices.length : window.modelPickerPrimaryChoices.length)
+                * 38 + 150
+        ))
+        padding: 10
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        onOpened: catalogFeedback.forceActiveFocus(Qt.PopupFocusReason)
-        onClosed: {
-            window.modelPickerExpanded = false
-            if (openingConnection) {
-                openingConnection = false
-                window.navigateTo("settings", false)
-                Qt.callLater(settingsPage.focusConnection)
-            }
-        }
+        onClosed: window.modelPickerExpanded = false
         background: Rectangle {
             radius: themeTokens.radius
             color: themeTokens.light ? "#FCFFFFFF"
@@ -3497,52 +2869,54 @@ ApplicationWindow {
                 text: window.tr("РАБОЧАЯ МОДЕЛЬ", "WORKING MODEL")
                 color: themeTokens.ink3
                 font.family: themeTokens.mono
-                font.pixelSize: Math.round(10 * window.textScale)
+                font.pixelSize: Math.round(8.5 * window.textScale)
                 font.letterSpacing: 1.1
             }
             Text {
-                textFormat: Text.PlainText
                 text: window.tr("Выбрана · ", "Selected · ") + bridge.modelName
                 color: themeTokens.ink4
                 font.family: themeTokens.mono
-                font.pixelSize: Math.round(11 * window.textScale)
+                font.pixelSize: Math.round(9 * window.textScale)
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            ModelCatalogFeedback {
-                id: catalogFeedback
-                Layout.fillWidth: true
-                Layout.minimumHeight: implicitHeight
-                tokens: themeTokens
-                language: window.lang
-                textScale: window.textScale
-                connected: bridge.connected
-                offline: bridge.connectionStatus === "Offline preview"
-                refreshing: bridge.modelCatalogBusy
-                saving: bridge.credentialBusy
-                source: bridge.modelCatalogSource
-                problem: bridge.modelCatalogError
-                onSettingsRequested: {
-                    modelPickerPopup.openingConnection = true
-                    modelPickerPopup.close()
+            Text {
+                objectName: "modelCatalogStatus"
+                text: {
+                    if (bridge.modelCatalogBusy)
+                        return window.tr("Загрузка моделей из API…", "Loading models from API…")
+                    let status = bridge.modelCatalogSource === "live"
+                        ? window.tr("API · ", "API · ") + bridge.modelChoices.length
+                            + window.tr(" моделей", " models")
+                        : bridge.modelCatalogSource === "cache"
+                            ? window.tr("Кэш API · ", "API cache · ") + bridge.modelChoices.length
+                                + window.tr(" моделей", " models")
+                            : window.tr("Модели из настроек", "Configured models")
+                    if (bridge.modelCatalogError)
+                        status += " · " + bridge.modelCatalogError
+                    return status
                 }
+                color: bridge.modelCatalogError ? themeTokens.warn : themeTokens.ink3
+                font.family: themeTokens.text
+                font.pixelSize: Math.round(8.5 * window.textScale)
+                Layout.fillWidth: true
+                Layout.maximumHeight: 34
+                maximumLineCount: 2
+                wrapMode: Text.WordWrap
+                elide: Text.ElideRight
             }
             ScrollView {
-                id: modelList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 ColumnLayout {
-                    width: modelList.availableWidth
+                    width: parent.availableWidth
                     spacing: 3
                     Repeater {
                         model: window.modelPickerChoices
                         delegate: Button {
-                            id: choice
                             required property string modelData
                             objectName: "modelChoice_" + modelData
-                            Accessible.name: modelData
-                            Accessible.description: bridge.modelName === modelData ? window.tr("Выбрана", "Selected") : ""
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             onClicked: {
@@ -3553,9 +2927,7 @@ ApplicationWindow {
                                 radius: 8
                                 color: bridge.modelName === modelData ? themeTokens.primaryTint
                                     : parent.hovered ? themeTokens.surface2 : "transparent"
-                                border.width: choice.visualFocus ? 2 : 1
-                                border.color: choice.visualFocus ? themeTokens.primaryInk
-                                    : bridge.modelName === modelData ? themeTokens.lineStrong : "transparent"
+                                border.color: bridge.modelName === modelData ? themeTokens.lineStrong : "transparent"
                             }
                             contentItem: RowLayout {
                                 anchors.fill: parent
@@ -3563,17 +2935,16 @@ ApplicationWindow {
                                 anchors.rightMargin: 9
                                 spacing: 7
                                 Text {
-                                    textFormat: Text.PlainText
                                     text: modelData
                                     color: themeTokens.ink2
                                     font.family: themeTokens.mono
-                                    font.pixelSize: Math.round(11 * window.textScale)
+                                    font.pixelSize: Math.round(9.5 * window.textScale)
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
                                 Text {
                                     text: bridge.modelName === modelData ? "✓" : ""
-                                    color: themeTokens.primaryInk
+                                    color: themeTokens.primaryDeep
                                     font.pixelSize: Math.round(11 * window.textScale)
                                     font.bold: true
                                 }
@@ -3583,7 +2954,6 @@ ApplicationWindow {
                 }
             }
             Button {
-                id: expandModels
                 objectName: "expandModelCatalogButton"
                 visible: window.modelPickerAdditionalChoices.length > 0
                 Layout.fillWidth: true
@@ -3596,23 +2966,20 @@ ApplicationWindow {
                 background: Rectangle {
                     radius: themeTokens.radiusControl
                     color: parent.hovered ? themeTokens.surface3 : "transparent"
-                    border.width: parent.visualFocus ? 2 : 1
-                    border.color: parent.visualFocus ? themeTokens.primaryInk : themeTokens.line
+                    border.color: themeTokens.line
                 }
                 contentItem: Text {
                     text: parent.text
-                    color: themeTokens.primaryInk
+                    color: themeTokens.primaryDeep
                     font.family: themeTokens.text
-                    font.pixelSize: Math.round(11 * window.textScale)
+                    font.pixelSize: Math.round(9 * window.textScale)
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
             }
             Button {
-                id: refreshModelsButton
                 objectName: "refreshModelCatalogButton"
-                visible: catalogFeedback.issue !== "offline" && catalogFeedback.issue !== "connection"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 text: bridge.credentialBusy
@@ -3620,19 +2987,18 @@ ApplicationWindow {
                     : bridge.modelCatalogBusy
                     ? window.tr("Обновление…", "Refreshing…")
                     : window.tr("Обновить список моделей", "Refresh model list")
-                enabled: catalogFeedback.canRefresh
+                enabled: !bridge.modelCatalogBusy && !bridge.credentialBusy
                 onClicked: bridge.refreshModels()
                 background: Rectangle {
                     radius: themeTokens.radiusControl
                     color: parent.enabled ? themeTokens.surface2 : themeTokens.surface
-                    border.width: parent.visualFocus ? 2 : 1
-                    border.color: parent.visualFocus ? themeTokens.primaryInk : themeTokens.line
+                    border.color: themeTokens.line
                 }
                 contentItem: Text {
                     text: parent.text
                     color: themeTokens.ink2
                     font.family: themeTokens.text
-                    font.pixelSize: Math.round(11 * window.textScale)
+                    font.pixelSize: Math.round(9 * window.textScale)
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -3738,7 +3104,6 @@ ApplicationWindow {
     Connections {
         target: bridge
         function onApprovalRequested(diff) {
-            if (orchestraDock.visible) orchestraDock.close()
             approvalPreview.text = diff
             approvalDialog.open()
         }

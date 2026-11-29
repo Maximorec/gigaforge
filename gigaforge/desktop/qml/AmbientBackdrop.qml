@@ -15,22 +15,8 @@ Item {
     property bool motionEnabled: true
     property bool fieldActive: true
     property var visualSettings: ({})
-    property string workMode: ""
-    property string organismState: "awake"
-    property var lifecycleMarks: []
-    property var semanticActivity: ({})
-    readonly property bool photonicReferenceActive: livingField.useReferenceField
-    property bool typing: false
-    property bool reading: false
-    readonly property string compositionFocus: livingField.compositionFocus
-    readonly property string compositionMode: livingField.compositionMode
-    readonly property var compositionGains: livingField.compositionGains
-    readonly property var harmoniaStats: livingField.harmoniaStats
 
     readonly property bool animationActive: fieldActive && (!Window.window || Window.window.active)
-    readonly property real fieldPhase: livingField.displayPhase
-    readonly property real fieldPulse: livingField.displayPulse
-    readonly property string fieldTint: livingField.displayTint
     readonly property string rendererName: livingField.rendererName
     readonly property int qualityPressure: livingField.loadPressure
     readonly property string qualityState: livingField.qualityState
@@ -104,11 +90,5 @@ Item {
         energyLevel: root.energyLevel
         stateColor: root.energyColor
         visualSettings: root.visualSettings
-        workMode: root.workMode
-        organismState: root.organismState
-        lifecycleMarks: root.lifecycleMarks
-        semanticActivity: root.semanticActivity
-        typing: root.typing
-        reading: root.reading
     }
 }

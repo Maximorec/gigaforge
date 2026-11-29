@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "photonic/materia.js" as Materia
 
 Rectangle {
     id: root
@@ -39,25 +38,18 @@ Rectangle {
         motion: bridge.motionEnabled
     }
 
-    visible: root.host.effectiveContextVisible && root.host.width >= root.host.contextMinimumWindowWidth
+    visible: root.host.contextVisible && root.host.width >= root.host.contextMinimumWindowWidth
     SplitView.minimumWidth: 240
     SplitView.preferredWidth: Math.max(240, Math.min(380, bridge.contextPanelWidth))
     SplitView.maximumWidth: 380
     SplitView.fillHeight: true
-    readonly property bool materia: root.host.materialDesign === true
-    readonly property var material: Materia.surface("context", root.host.compositionFocus === "context" ? 1 : 0)
-    function mc(c) { return Qt.rgba(c[0],c[1],c[2],c[3]) }
     color: themeTokens.plate
-    border.color: root.materia ? root.mc(root.material.edge) : root.host.aureaComposition
-        ? (root.host.smartComposition && root.host.compositionFocus === "context" ? "#B36BA8AB" : "#704C7180")
-        : themeTokens.lineStrong
-
+    border.color: themeTokens.lineStrong
     border.width: 1
     radius: themeTokens.radius
     gradient: Gradient {
-        GradientStop { position: 0.0; color: root.materia ? root.mc(root.material.top) : themeTokens.surface2 }
-        GradientStop { position: root.materia ? 0.30 : 0.0; color: root.materia ? root.mc(root.material.middle) : themeTokens.surface2 }
-        GradientStop { position: 1.0; color: root.materia ? root.mc(root.material.bottom) : themeTokens.surface }
+        GradientStop { position: 0.0; color: themeTokens.surface2 }
+        GradientStop { position: 1.0; color: themeTokens.surface }
     }
 
     Rectangle {
@@ -71,7 +63,7 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.host.aureaComposition ? root.host.compositionRhythm.inset : 12
+        anchors.margins: 12
         spacing: 10 * root.host.densityScale
 
         RowLayout {
@@ -81,8 +73,8 @@ Rectangle {
                 text: root.host.tr("ЖИВОЙ КОНТЕКСТ", "LIVE CONTEXT")
                 color: themeTokens.ink
                 font.family: themeTokens.mono
-                font.pixelSize: root.materia ? Materia.typeSize("eyebrow",root.host.textScale,false) : Math.round(10 * root.host.textScale)
-                font.letterSpacing: root.materia ? 0.8 : 1.2
+                font.pixelSize: Math.round(10 * root.host.textScale)
+                font.letterSpacing: 1.2
                 font.capitalization: Font.AllUppercase
             }
             Item { Layout.fillWidth: true }
@@ -1282,7 +1274,7 @@ Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredHeight: 42
-                            enabled: !bridge.running && (modelData.active || (bridge.attachments.length === 0 && !bridge.synapseDraftPending && !bridge.floatingDraftPending))
+                            enabled: !bridge.running
                             Accessible.name: modelData.title
                             onClicked: bridge.openChatSession(modelData.id)
                             background: Rectangle {

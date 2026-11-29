@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Window
 
 import "JubileeReference.js" as JubileeReference
-import "photonic/composition.js" as Composition
 
 Item {
     id: root
@@ -12,24 +11,6 @@ Item {
     property bool motionEnabled: true
     property bool active: true
     property var visualSettings: ({})
-    property string workMode: ""
-    property string organismState: "awake"
-    property var lifecycleMarks: []
-    property var semanticActivity: ({})
-    property int photonicClickId: 0
-    property var photonicClicks: []
-    property bool typing: false
-    property bool reading: false
-    readonly property bool smartComposition: themeName === "jubilee" && setting("aureaComposition",false) && setting("smartComposition",false)
-    property var localCompositionPlan: ({})
-    readonly property string compositionFocus: !smartComposition ? "" : useReferenceField ? referenceLoader.item.compositionFocus : String(localCompositionPlan.primary || "")
-    readonly property string compositionMode: !smartComposition ? "" : useReferenceField ? referenceLoader.item.compositionMode : String(localCompositionPlan.mode || "")
-    readonly property var compositionGains: !smartComposition ? ({}) : useReferenceField ? referenceLoader.item.compositionGains : (localCompositionPlan.gains || ({}))
-    readonly property var harmoniaStats: useReferenceField ? referenceLoader.item.harmoniaStats : null
-    readonly property real contextCalm: setting("adaptive", "auto") === "off" ? 1
-        : 1 - Math.min(1, Math.max(0, Number(setting("readingCalm", 85)) / 150))
-            * (typing ? 0.62 : workMode === "files" || workMode === "settings" || workMode === "intellectus" ? 0.48
-                : setting("adaptive", "auto") === "calm" ? 0.42 : 0)
     property real energyLevel: 0.18
     property color stateColor: "#28E8C5"
     property real phase: 0
@@ -45,52 +26,21 @@ Item {
     property real memoryGlow: 0
     property real previousEnergyLevel: 0
     property var sceneTargets: ({})
-    property var sceneRectCache: ({})
     property var interactions: []
-    // Only immutable centerline geometry is cached, never animated force or phase.
-    property var routeGeometryCache: ({})
-    property int routeGeometryCacheSize: 0
-    property int routeGeometryHits: 0
-    property int routeGeometryMisses: 0
-    function clearRouteGeometryCache() {
-        routeGeometryCache = ({})
-        routeGeometryCacheSize = 0
-    }
     property int sceneGeometryRevision: 0
     property string gpuMaskGeometryKey: ""
-    property string sceneTargetGeometryKey: ""
-    readonly property var heroProtectionNames: ["heroEyebrow", "heroTitle", "heroSubtitle",
-        "heroMicro", "heroCoreTitle", "heroCoreSubtitle", "heroState", "heroStateBar"]
-    readonly property var forgeProtectionNames: ["forgeHeadingText", "overviewTeamStatus"]
-    readonly property var sceneTargetNames: ["chatHistoryPanel", "mainWorkspacePane", "contextPane",
-        "contextTabs", "topbarNavigationRow", "sidebarPrimaryNavigation", "sidebarProjectNavigation",
-        "chatHistoryList", "pageHeading", "overviewLivingCore", "conversationLivingCore", "heroCore",
-        "overviewHeroStrip", "taskComposerPanel", "taskComposer", "forgeChatPane", "chatTranscript",
-        "forgeWorkspaceTabs", "forgeTaskProgressStrip", "forgeAgentNetwork", "agentNetworkPanel", "agentNetworkGraph", "persistentTaskWorkspaceTabs", "intellectusShelf", "intellectusPage",
-        "agentNetworkCore", "agentNetworkCoreLabel", "agentNetworkHeader", "agentNetworkTabs",
-        "agentNetworkNode_0", "agentNetworkNode_1", "agentNetworkNode_2",
-        "agentNetworkNode_3", "agentNetworkNode_4", "agentNetworkNode_5"].concat(heroProtectionNames, forgeProtectionNames)
-    function protectedSceneNames() {
-        const hero = sceneItemRect("overviewHeroStrip")
-        return ["topbarNavigationRow", "sidebarPrimaryNavigation", "sidebarProjectNavigation",
-            "chatHistoryList", "chatHistoryPanel", "contextTabs", "contextPane", "chatTranscript",
-            "forgeWorkspaceTabs", "forgeTaskProgressStrip", "persistentTaskWorkspaceTabs", "intellectusShelf", "intellectusPage", "taskComposer"]
-            .concat(hero ? heroProtectionNames : workMode === "forge"
-                && sceneItemRect("forgeHeadingText") && sceneItemRect("overviewLivingCore")
-                ? forgeProtectionNames : ["pageHeading"])
-    }
     readonly property int sceneInteractionCount: interactions.length
 
     readonly property var resolvedPalette: JubileeReference.paletteFor(visualSettings)
     readonly property color energyColor: Qt.color(String(resolvedPalette[0]))
     readonly property color secondaryEnergyColor: Qt.color(String(
-        resolvedPalette[Math.round((resolvedPalette.length - 1) * 1 / 4)]))
+        resolvedPalette[Math.min(1, resolvedPalette.length - 1)]))
     readonly property color tertiaryEnergyColor: Qt.color(String(
-        resolvedPalette[Math.round((resolvedPalette.length - 1) * 2 / 4)]))
+        resolvedPalette[Math.min(2, resolvedPalette.length - 1)]))
     readonly property color fourthEnergyColor: Qt.color(String(
-        resolvedPalette[Math.round((resolvedPalette.length - 1) * 3 / 4)]))
+        resolvedPalette[Math.min(3, resolvedPalette.length - 1)]))
     readonly property color fifthEnergyColor: Qt.color(String(
-        resolvedPalette[Math.round((resolvedPalette.length - 1) * 4 / 4)]))
+        resolvedPalette[Math.min(4, resolvedPalette.length - 1)]))
 
     function setting(key, fallback) {
         const value = visualSettings ? visualSettings[key] : undefined
@@ -103,7 +53,12 @@ Item {
     function collectSceneTargets(item, targets) {
         if (!item)
             return
-        const names = sceneTargetNames
+        const names = ["chatHistoryPanel", "mainWorkspacePane", "contextPane",
+            "contextTabs", "topbarNavigationRow", "sidebarPrimaryNavigation",
+            "sidebarProjectNavigation", "chatHistoryList", "pageHeading", "overviewLivingCore",
+            "conversationLivingCore", "taskComposerPanel", "taskComposer",
+            "forgeChatPane", "chatTranscript", "forgeWorkspaceTabs",
+            "forgeTaskProgressStrip", "forgeAgentNetwork"]
         const name = String(item.objectName || "")
         if (names.indexOf(name) >= 0
                 && (!targets[name] || (!targets[name].visible && item.visible)))
@@ -119,32 +74,19 @@ Item {
             return
         const targets = ({})
         collectSceneTargets(currentWindow.contentItem, targets)
-        let identityChanged = false
-        for (let i = 0; i < sceneTargetNames.length; i++) {
-            const name = sceneTargetNames[i]
-            if (targets[name] !== sceneTargets[name]) { identityChanged = true; break }
-        }
-        if (identityChanged) sceneTargets = targets
-        const parts = [width, height, renderScale, workMode]
-        for (let i = 0; i < sceneTargetNames.length; i++) {
-            const r = sceneItemRect(sceneTargetNames[i])
-            parts.push(r ? [r.x, r.y, r.width, r.height].map(function(v) {
-                return Math.round(v * 2) / 2
-            }).join(",") : "-")
-        }
-        const key = parts.join("|")
-        if (identityChanged || key !== sceneTargetGeometryKey) {
-            sceneTargetGeometryKey = key
-            sceneGeometryRevision++
-            if (!useReferenceField && !useGpuField && !useNativeField) canvasField.requestPaint()
-        }
+        sceneTargets = targets
+        canvasField.requestPaint()
+        requestGpuMaskPaint()
     }
 
     function requestGpuMaskPaint() {
-        beginSceneRectPass()
         const names = ["pageHeading", "forgeChatPane", "forgeAgentNetwork",
-            "contextPane", "taskComposerPanel"].concat(protectedSceneNames(), heroProtectionNames, forgeProtectionNames)
-        const parts = [gpuMaskCanvas.width, gpuMaskCanvas.height, renderScale, workMode]
+            "contextPane", "taskComposerPanel", "topbarNavigationRow",
+            "sidebarPrimaryNavigation", "sidebarProjectNavigation",
+            "chatHistoryList", "chatHistoryPanel", "contextTabs",
+            "chatTranscript", "forgeWorkspaceTabs", "forgeTaskProgressStrip",
+            "taskComposer"]
+        const parts = [gpuMaskCanvas.width, gpuMaskCanvas.height, renderScale]
         for (let index = 0; index < names.length; index++) {
             const rect = sceneRect(names[index])
             parts.push(names[index], rect
@@ -160,22 +102,13 @@ Item {
         gpuMaskCanvas.requestPaint()
     }
 
-    function beginSceneRectPass() {
-        sceneRectCache = ({})
-    }
-
     function sceneRect(name) {
-        const cached = sceneRectCache[name]
-        if (cached !== undefined)
-            return cached
         const item = sceneTargets[name]
-        if (!item || !item.visible || item.width <= 0 || item.height <= 0) {
-            sceneRectCache[name] = null
+        if (!item || !item.visible || item.width <= 0 || item.height <= 0)
             return null
-        }
         const topLeft = item.mapToItem(canvasField, 0, 0)
         const bottomRight = item.mapToItem(canvasField, item.width, item.height)
-        const rect = {
+        return {
             x: topLeft.x,
             y: topLeft.y,
             width: bottomRight.x - topLeft.x,
@@ -185,8 +118,6 @@ Item {
             centerX: (topLeft.x + bottomRight.x) * 0.5,
             centerY: (topLeft.y + bottomRight.y) * 0.5
         }
-        sceneRectCache[name] = rect
-        return rect
     }
 
     function drawRoundedMaskRect(ctx, rect, radius) {
@@ -208,24 +139,7 @@ Item {
         ctx.closePath()
     }
 
-    function eraseReadingMask(ctx, rect, textMask, scale) {
-        if (rect.width < 1 || rect.height < 1) return
-        const inset = textMask ? -3 * scale : Math.min(4 * scale, rect.width / 4, rect.height / 4)
-        const box = {x: rect.x + inset, y: rect.y + inset,
-            width: rect.width - 2 * inset, height: rect.height - 2 * inset}
-        drawRoundedMaskRect(ctx, box, 7 * scale)
-        // Three nested soft edge bands. Protected interior is unchanged.
-        // Destination-out only; no offscreen blur allocation per panel.
-        ctx.strokeStyle = "#000000"
-        ctx.globalAlpha = textMask ? 0.09 : 0.06; ctx.lineWidth = 26 * scale; ctx.stroke()
-        ctx.globalAlpha = textMask ? 0.17 : 0.11; ctx.lineWidth = 16 * scale; ctx.stroke()
-        ctx.globalAlpha = textMask ? 0.32 : 0.20; ctx.lineWidth = 7 * scale; ctx.stroke()
-        ctx.globalAlpha = textMask ? 1 : 0.88
-        ctx.fill()
-    }
-
     function drawGpuReferenceMask(ctx) {
-        beginSceneRectPass()
         ctx.clearRect(0, 0, gpuMaskCanvas.width, gpuMaskCanvas.height)
         ctx.save()
 
@@ -241,7 +155,11 @@ Item {
             ctx.stroke()
         }
 
-        const protectedNames = protectedSceneNames()
+        const protectedNames = ["topbarNavigationRow", "pageHeading",
+            "sidebarPrimaryNavigation", "sidebarProjectNavigation",
+            "chatHistoryList", "chatHistoryPanel", "contextTabs",
+            "contextPane", "chatTranscript", "forgeWorkspaceTabs",
+            "forgeTaskProgressStrip", "taskComposer"]
         ctx.fillStyle = "rgba(255,0,0,1)"
         ctx.shadowColor = "rgba(255,0,0,1)"
         ctx.shadowBlur = 5 * renderScale
@@ -249,7 +167,7 @@ Item {
             const bounds = sceneRect(protectedNames[index])
             if (!bounds)
                 continue
-            const inset = ["chatHistoryPanel", "contextPane", "chatTranscript"].indexOf(protectedNames[index]) >= 0 ? -4 : 2
+            const inset = protectedNames[index] === "chatHistoryPanel" ? -4 : 2
             const rect = {
                 x: bounds.x - inset * renderScale,
                 y: bounds.y - inset * renderScale,
@@ -296,7 +214,6 @@ Item {
         return {
             centerX: (topLeft.x + bottomRight.x) * 0.5,
             centerY: (topLeft.y + bottomRight.y) * 0.5,
-            width: itemWidth, height: itemHeight,
             radius: Math.max(66, Math.min(145, Math.max(itemWidth, itemHeight) * 0.72 + 36)),
             revision: revision
         }
@@ -315,9 +232,6 @@ Item {
         if (!effectiveMotionEnabled || !setting("interactive", true))
             return
         const next = interactions.slice()
-        const clicks = photonicClicks.slice(-7)
-        clicks.push({id: ++photonicClickId, x: x, y: y, timestamp: Date.now()})
-        photonicClicks = clicks
         next.push({
             x: Math.max(0, Math.min(width, x)),
             y: Math.max(0, Math.min(height, y)),
@@ -363,14 +277,14 @@ Item {
         const network = sceneItemRect("forgeAgentNetwork")
         let points = []
         if (kind === "header" && workspace && heading) {
-            const core = sceneItemRect("heroCore") || sceneItemRect("overviewLivingCore")
+            const core = sceneItemRect("overviewLivingCore")
                 || sceneItemRect("conversationLivingCore")
             const x0 = workspace.x
             const x3 = context ? context.x - 8 : workspace.right
             const span = Math.max(1, x3 - x0)
             const centerY = heading.y + heading.height * 0.52
-            const amplitude = Math.min(heading.height * 0.34,
-                core ? core.height * 0.42 : heading.height * 0.24)
+            const amplitude = Math.min(heading.height * 0.36,
+                core ? core.height * 0.32 : heading.height * 0.24)
             points = [
                 [x0, centerY],
                 [x0 + span * 0.28, centerY - amplitude],
@@ -382,8 +296,8 @@ Item {
             if (composer) {
                 const x3 = context ? Math.min(composer.right, context.x - 8) : composer.right
                 const span = Math.max(1, x3 - composer.x)
-                const centerY = composer.y + 2
-                const amplitude = Math.min(23, composer.height * 0.19)
+                const centerY = composer.y + composer.height * 0.28
+                const amplitude = Math.min(18, composer.height * 0.18)
                 points = [
                     [composer.x, centerY],
                     [composer.x + span * 0.30, centerY - amplitude],
@@ -403,7 +317,7 @@ Item {
                 [right.x + right.width * 0.62, rightY]
             ]
         } else if (kind === "context" && context && (chat || network)) {
-            const source = chat && network ? (chat.right >= network.right ? chat : network) : chat || network
+            const source = chat || network
             const x0 = source.right - 12
             const x3 = context.x + 12
             const span = Math.max(1, x3 - x0)
@@ -446,10 +360,9 @@ Item {
         let length = 0
         let turn = 0
         let previousAngle = 0
-        const probes = 48
-        let before = catmullPoint(points, 0)
-        for (let index = 1; index <= probes; index++) {
-            const after = catmullPoint(points, index / probes)
+        for (let index = 1; index <= 256; index++) {
+            const before = catmullPoint(points, (index - 1) / 256)
+            const after = catmullPoint(points, index / 256)
             const dx = after[0] - before[0]
             const dy = after[1] - before[1]
             length += Math.sqrt(dx * dx + dy * dy)
@@ -458,16 +371,15 @@ Item {
                 turn += Math.abs(Math.atan2(Math.sin(angle - previousAngle),
                     Math.cos(angle - previousAngle)))
             previousAngle = angle
-            before = after
         }
         const needed = Math.min(maximum, Math.max(minimum,
             Math.ceil(length / 13 + turn * 3 + routeWidth * 0.22)))
-        const tessellation = Math.max(0, Math.min(1, Number(setting("tessellation", 100)) / 100))
+        const tessellation = Number(setting("tessellation", 100)) / 100
         return tessellation <= 0 ? maximum
             : Math.max(minimum, Math.round(maximum + (needed - maximum) * tessellation))
     }
 
-    function sceneRouteBase(points, u) {
+    function sampleSceneRoute(points, u, across, seed, routeWidth, layer) {
         const point = catmullPoint(points, u)
         const previous = catmullPoint(points, Math.max(0, u - 0.004))
         const next = catmullPoint(points, Math.min(1, u + 0.004))
@@ -476,383 +388,98 @@ Item {
         const length = Math.max(0.001, Math.sqrt(dx * dx + dy * dy))
         const normalX = -dy / length
         const normalY = dx / length
-        return { point: point, nx: normalX, ny: normalY }
-    }
-
-    function sceneRouteSample(points, u, base) {
-        const b = base || sceneRouteBase(points, u)
-        return { point: b.point, nx: b.nx, ny: b.ny,
-            force: canvasField.fieldForceAt(b.point[0], b.point[1]) }
-    }
-
-    function sceneRouteGeometry(points, routeWidth) {
-        const key = [qualityProfile.steps, setting("tessellation", 100), routeWidth,
-            points.map(function(p) { return p[0] + "," + p[1] }).join(";")].join("|")
-        const found = routeGeometryCache[key]
-        if (found) { routeGeometryHits++; return found }
-        if (routeGeometryCacheSize >= 32) clearRouteGeometryCache()
-        const samples = sceneRouteSteps(points, routeWidth)
-        const bases = []
-        for (let j = 0; j <= samples; j++) bases.push(sceneRouteBase(points, j / samples))
-        const result = { samples: samples, bases: bases }
-        routeGeometryCache[key] = result
-        routeGeometryCacheSize++
-        routeGeometryMisses++
-        return result
-    }
-
-    // Route-local gradient: vertical seams no longer inherit a nearly single
-    // colour from the global horizontal gradient. Palette stays decorative.
-    function sceneRoutePalette(ctx, points, fallback, seed) {
-        if (!resolvedPalette || resolvedPalette.length < 2) return fallback
-        const first = points[0], last = points[points.length - 1]
-        if (Math.abs(first[0] - last[0]) + Math.abs(first[1] - last[1]) < 1)
-            return fallback
-        const gradient = ctx.createLinearGradient(first[0], first[1], last[0], last[1])
-        const shift = Math.abs(seed) % resolvedPalette.length
-        for (let i = 0; i < resolvedPalette.length; i++)
-            gradient.addColorStop(i / (resolvedPalette.length - 1),
-                String(resolvedPalette[(i + shift) % resolvedPalette.length]))
-        return gradient
-    }
-
-    // Per-frame route invariants: compute once, not once per strand and sample.
-    function prepareRouteFrame(seed, routeWidth) {
-        return { seed: seed, time: phase, pulse: energyLevel,
-            curvature: Number(setting("curvature", 100)) / 100,
-            turbulence: Number(setting("turbulence", 100)) / 100,
-            branching: Number(setting("branching", 95)) / 100,
-            width: routeWidth * Number(setting("flowWidth", 100)) / 100,
-            harmony: Number(setting("harmony", 85)) / 150,
-            aether: Number(setting("aetherFlow", 85)) / 150,
-            depth: Number(setting("depth", 85)) / 100,
-            fluid: Number(setting("fluid", 70)) / 100,
-            signatures: setting("signatures", true) }
-    }
-
-    function prepareRoutePoint(base, u, f) {
-        const sinU = Math.sin(Math.PI * u), t = f.time, seed = f.seed
-        const width = f.width * (1.04 + 0.34 * Math.sin(u * 8 + seed + t * 0.13))
-            * (1 + f.branching * 0.08)
-        const ripple = Math.sin(u * (10.6 + f.turbulence * 0.7)
-            + t * (0.44 + f.pulse * 0.08) + seed * 0.91) * (0.24 + 0.10 * f.curvature)
-            + Math.sin(u * (19.7 + f.turbulence * 1.2) - t * 0.31 + seed) * (0.11 + 0.05 * f.branching)
-            + Math.sin(u * (31 + f.turbulence * 1.4) + t * (0.18 + f.pulse * 0.04)
-                + seed * 0.33) * (0.04 + 0.04 * f.branching)
-        const force = base.force, x = base.point[0] * 0.008, y = base.point[1] * 0.008
-        const ca = Math.cos(x + y * 0.73 - t * 0.32)
-        const cb = Math.cos(y - x * 0.61 + t * 0.24)
-        const fluid = f.fluid * sinU * 8
-        return { base: base, sinU: sinU, width: width,
-            env: 0.22 + 0.92 * Math.pow(Math.max(0, sinU), 0.82),
-            twist: u * Math.PI * (2.8 + (Math.abs(seed) % 3) * 0.42)
-                + seed * 0.37 + t * (0.19 + f.pulse * 0.04),
-            ripple: ripple, h1: u * 12 - t * 0.40, h2: u * 23 + t * 0.28,
-            fold0: f.aether * sinU * sinU * 0.34 * Math.sin(u * 7.5 - t * 0.32 + seed * 0.45),
-            fold1: f.aether * sinU * sinU * 0.25 * Math.cos(u * 11.5 + t * 0.24 + seed * 0.19),
-            bend1: u * (19 + f.turbulence * 2) + t * (0.62 + f.pulse * 0.1),
-            bend2: -u * (23 + f.turbulence) + t * 0.37,
-            forceOffset: width * force.amp * (0.1 * Math.sin(u * 16 + t * 1.1 + force.spin)
-                + 0.07 * Math.cos(u * 24 - t * 0.7 + force.spin)),
-            signature1: u * 23 + t * (0.78 + f.pulse * 0.16),
-            signature2: 0.05 * Math.cos(u * 37 - t * 0.5 + seed),
-            depth1: Math.sin(u * 13.4 - t * 0.61 + seed * 0.57),
-            depth2: 0.21 * Math.cos(u * 21 + t * 0.42 + seed),
-            fluidX: fluid * (ca * 0.73 + cb * 0.68) + force.mx,
-            fluidY: fluid * (-ca + cb * 0.61 * 0.68) + force.my }
-    }
-
-    function sampleSceneRoute(points, u, across, seed, routeWidth, layer, shared, frame, prepared) {
-        const f = frame || prepareRouteFrame(seed, routeWidth)
-        const p = prepared || prepareRoutePoint(shared || sceneRouteSample(points, u), u, f)
-        const twist = 0.28 + 1.05 * f.curvature * Math.cos(p.twist + layer * 0.38)
-        const harmonic = f.harmony * p.sinU * (0.55 * Math.sin(p.h1 + across * 2.4)
-            + 0.24 * Math.sin(p.h2 + across * 4))
-        let offset = p.width * p.env * (across * twist + p.fold0 + p.fold1 * across
-            + 0.24 * harmonic + f.curvature * (p.ripple
-                + 0.18 * Math.sin(across * (6.1 + f.turbulence * 0.35) + p.bend1)
-                + 0.06 * Math.cos(across * 9.6 + p.bend2))) + p.forceOffset
-        if (f.signatures)
-            offset = offset * (0.34 + 0.66 * p.sinU) + p.width * p.env * p.sinU
-                * (0.12 * Math.sin(p.signature1 + across * 1.8) + p.signature2)
-        const depth = f.depth * p.width * p.sinU * (across * p.depth1 + p.depth2)
-        const displacement = offset * (420 / Math.max(250, 420 - depth)) - depth * 0.1
-        return [p.base.point[0] + p.base.nx * displacement + p.fluidX,
-            p.base.point[1] + p.base.ny * displacement + p.fluidY]
-    }
-
-    // Four lighting bins, batched into at most four fills per ribbon.
-    // Signed projected separation controls fold lighting, not runtime activity.
-    // Adaptive optical mesh: keep high curvature, simplify nearly straight
-    // patches. Consistent winding prevents cancellation at twisted folds.
-    function drawPhotonicSilk(ctx, routes, samples, palette, alpha, silk, folds) {
-        const count = routes.length
-        if (silk <= 0 || opticsBudget <= 0.30 || count < 5) return
-        const bins = [[], [], [], []]
-        const stride = opticsBudget > 0.8 ? 5 : opticsBudget > 0.55 ? 7 : 9
-        const laneStride = opticsBudget > 0.65 ? 3 : 5
-        for (let k = 0; k < count - 1; k += laneStride) {
-            const a = routes[k], b = routes[k+1]
-            for (let j = 0; j < samples;) {
-                let end = Math.min(samples, j + stride)
-                const mid = Math.floor((j + end) / 2)
-                const w = (mid-j)/(end-j)
-                const error = Math.max(Math.hypot(a[mid][0]-(a[j][0]*(1-w)+a[end][0]*w),
-                    a[mid][1]-(a[j][1]*(1-w)+a[end][1]*w)),
-                    Math.hypot(b[mid][0]-(b[j][0]*(1-w)+b[end][0]*w),
-                    b[mid][1]-(b[j][1]*(1-w)+b[end][1]*w)))
-                // Retain the
-                // original samples on tight folds, use a quad elsewhere.
-                const detailed = error > 1.8
-                if (detailed) end = Math.min(end, j + 3)
-                // Check the orientation at every original sample, not only
-                // at the proposed endpoints: a narrow fold may cross twice.
-                let sign = 0
-                for (let k=j; k<=end; k++) {
-                    const prev = Math.max(0,k-1), next = Math.min(samples,k+1)
-                    const dx=a[next][0]-a[prev][0], dy=a[next][1]-a[prev][1]
-                    const cross=dx*(b[k][1]-a[k][1])-dy*(b[k][0]-a[k][0])
-                    const side=Math.abs(cross)<0.001 ? 0 : (cross<0?-1:1)
-                    if (side && sign && side!==sign) { end=Math.max(j+1,k-1); break }
-                    if (side) sign=side
-                }
-                let dx = a[end][0]-a[j][0], dy = a[end][1]-a[j][1]
-                const sx = b[j][0]-a[j][0], sy = b[j][1]-a[j][1]
-                let length = Math.max(0.01, Math.hypot(dx,dy))
-                let signed = (dx*sy-dy*sx)/length
-                let ex = b[end][0]-a[end][0], ey = b[end][1]-a[end][1]
-                let signedEnd = (dx*ey-dy*ex)/length
-                if (signed*signedEnd<0 && end>j+1) {
-                    end=j+1; dx=a[end][0]-a[j][0]; dy=a[end][1]-a[j][1]
-                    length=Math.max(0.01,Math.hypot(dx,dy)); signed=(dx*sy-dy*sx)/length
-                    ex=b[end][0]-a[end][0]; ey=b[end][1]-a[end][1]; signedEnd=(dx*ey-dy*ex)/length
-                }
-                // Split a crossing source segment into two triangles at the
-                // interpolated crossing instead of filling a bow-tie quad.
-                // Multi-sample crossings are already shortened by the scan above.
-                const separation = Math.abs(signed)
-                const lit = 0.5 + 0.5 * Math.tanh((signed+signedEnd) * 0.11)
-                const bin = Math.min(3, Math.max(0, Math.floor((0.5+(lit-0.5)*folds)*4)))
-                if (separation > 0.12 || Math.abs(signedEnd) > 0.12) {
-                    if (signed*signedEnd < 0) {
-                        const t=signed/(signed-signedEnd)
-                        const ax=a[j][0]+(a[end][0]-a[j][0])*t, ay=a[j][1]+(a[end][1]-a[j][1])*t
-                        const bx=b[j][0]+(b[end][0]-b[j][0])*t, by=b[j][1]+(b[end][1]-b[j][1])*t
-                        const cross=[(ax+bx)*0.5,(ay+by)*0.5]
-                        bins[bin].push([signed<0?b:a,signed<0?a:b,j,end,false,cross])
-                    } else {
-                        const reverse = signed < 0 || (Math.abs(signed)<0.001 && signedEnd<0)
-                        bins[bin].push([reverse?b:a,reverse?a:b,j,end,detailed])
-                    }
-                }
-                j = end
-            }
+        const time = phase
+        const env = 0.22 + 0.92 * Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.82)
+        const curvature = Number(setting("curvature", 100)) / 100
+        const turbulence = Number(setting("turbulence", 100)) / 100
+        const pulse = energyLevel
+        const twist = 0.28 + 1.05 * curvature
+            * Math.cos(u * Math.PI * (2.8 + (Math.abs(seed) % 3) * 0.42)
+                + seed * 0.37 + time * (0.19 + pulse * 0.04) + layer * 0.38)
+        const ripple = Math.sin(u * (10.6 + turbulence * 0.7)
+                + time * (0.44 + pulse * 0.08) + seed * 0.91)
+                * (0.24 + 0.10 * curvature)
+            + Math.sin(u * (19.7 + turbulence * 1.2) - time * 0.31 + seed)
+                * (0.11 + 0.05 * Number(setting("branching", 95)) / 100)
+            + Math.sin(u * (31 + turbulence * 1.4)
+                + time * (0.18 + pulse * 0.04) + seed * 0.33)
+                * (0.04 + 0.04 * Number(setting("branching", 95)) / 100)
+        const width = routeWidth * Number(setting("flowWidth", 100)) / 100
+            * (1.04 + 0.34 * Math.sin(u * 8 + seed + time * 0.13))
+            * (1 + Number(setting("branching", 95)) / 100 * 0.08)
+        const harmonic = Number(setting("harmony", 85)) / 150 * Math.sin(Math.PI * u)
+            * (0.55 * Math.sin(u * 12 - time * 0.40 + across * 2.4)
+                + 0.24 * Math.sin(u * 23 + time * 0.28 + across * 4))
+        const aether = Number(setting("aetherFlow", 85)) / 150
+        const fold = aether * Math.pow(Math.sin(Math.PI * u), 2)
+            * (0.34 * Math.sin(u * 7.5 - time * 0.32 + seed * 0.45)
+                + 0.25 * across * Math.cos(u * 11.5 + time * 0.24 + seed * 0.19))
+        let offset = width * env * (across * twist + fold + 0.24 * harmonic
+            + curvature * (ripple
+                + 0.18 * Math.sin(across * (6.1 + turbulence * 0.35)
+                    + u * (19 + turbulence * 2) + time * (0.62 + pulse * 0.1))
+                + 0.06 * Math.cos(across * 9.6 - u * (23 + turbulence) + time * 0.37)))
+        const force = canvasField.fieldForceAt(point[0], point[1])
+        offset += width * force.amp
+            * (0.1 * Math.sin(u * 16 + time * 1.1 + force.spin)
+                + 0.07 * Math.cos(u * 24 - time * 0.7 + force.spin))
+        if (setting("signatures", true)) {
+            offset = offset * Math.sin(Math.PI * u)
+                + width * env * Math.sin(Math.PI * u)
+                    * (0.12 * Math.sin(u * 23 + time * (0.78 + pulse * 0.16)
+                        + across * 1.8)
+                        + 0.05 * Math.cos(u * 37 - time * 0.5 + seed))
         }
-        ctx.fillStyle = palette
-        for (let i=0; i<4; i++) {
-            if (!bins[i].length) continue
-            ctx.beginPath()
-            for (let k=0; k<bins[i].length; k++) {
-                const q=bins[i][k], a=q[0], b=q[1], start=q[2], end=q[3]
-                if (q[5]) {
-                    const c=q[5]
-                    ctx.moveTo(a[start][0],a[start][1]); ctx.lineTo(c[0],c[1]); ctx.lineTo(b[start][0],b[start][1]); ctx.closePath()
-                    ctx.moveTo(a[end][0],a[end][1]); ctx.lineTo(c[0],c[1]); ctx.lineTo(b[end][0],b[end][1]); ctx.closePath()
-                    continue
-                }
-                ctx.moveTo(a[start][0],a[start][1])
-                if (q[4]) for (let j=start+1;j<end;j++) ctx.lineTo(a[j][0],a[j][1])
-                ctx.lineTo(a[end][0],a[end][1]); ctx.lineTo(b[end][0],b[end][1])
-                if (q[4]) for (let j=end-1;j>start;j--) ctx.lineTo(b[j][0],b[j][1])
-                ctx.lineTo(b[start][0],b[start][1]); ctx.closePath()
-            }
-            ctx.globalAlpha=Math.min(0.19,alpha*silk*opticsBudget*(0.075+i*0.095))
-            ctx.fill()
-        }
+        const depth = Number(setting("depth", 85)) / 100 * width
+            * Math.sin(Math.PI * u)
+            * (across * Math.sin(u * 13.4 - time * 0.61 + seed * 0.57)
+                + 0.21 * Math.cos(u * 21 + time * 0.42 + seed))
+        const perspective = 420 / Math.max(250, 420 - depth)
+        const projectEnvelope = Math.sin(Math.PI * u)
+        const x = point[0] * 0.008
+        const y = point[1] * 0.008
+        const fluidA = x + y * 0.73 - time * 0.32
+        const fluidB = y - x * 0.61 + time * 0.24
+        const fluid = Number(setting("fluid", 70)) / 100 * projectEnvelope * 8
+        const fluidX = fluid * (Math.cos(fluidA) * 0.73 + Math.cos(fluidB) * 0.68)
+        const fluidY = fluid * (-Math.cos(fluidA) + Math.cos(fluidB) * 0.61 * 0.68)
+        return [
+            point[0] + normalX * (offset * perspective - depth * 0.1)
+                + fluidX + force.mx,
+            point[1] + normalY * (offset * perspective - depth * 0.1)
+                + fluidY + force.my
+        ]
     }
 
-    // Independent organic envelopes: main bundle and side filaments share the
-    // same cached backbone. No additional force or spline evaluations.
-    function sculptRoutePoint(point, prepared, across, envelope, strength) {
-        const side = across < 0 ? -1 : 1
-        const outer = across * across
-        const displacement = side * outer * envelope * strength
-            * (0.72 + 0.28 * Math.cos(prepared.twist + across * 1.8))
-            * (0.78 + 0.22 * Math.cos(envelope * 5.2 + across * 2.4))
-        const weave = strength * envelope * envelope * across * 0.095
-            * Math.sin(prepared.twist * 1.65 + across * 3.1)
-        const filament = strength * envelope * envelope * across * across * 0.045 * Math.sin(prepared.twist * 2.3 + across * 4.2)
-        return [point[0] + prepared.base.nx * (displacement + weave + filament),
-                point[1] + prepared.base.ny * (displacement + weave + filament)]
-    }
-
-    function appendFiberPath(ctx, path) {
-        ctx.moveTo(path[0][0], path[0][1])
-        for (let j = 1; j < path.length; j++) ctx.lineTo(path[j][0], path[j][1])
-    }
-
-    // Analytic local reflection: select the closest point of the actual ribbon
-    // to the chosen panel edge. Two strokes, no panel capture / blur texture.
-    function drawOpticalEcho(ctx, path, rect, edge, palette, gain, seed) {
-        if (!rect || gain < 0.015 || path.length < 4) return
-        const horizontal = edge === "top" || edge === "bottom"
-        const fixed = edge === "top" ? rect.y + 2 : edge === "bottom" ? rect.bottom - 2
-                    : edge === "left" ? rect.x + 2 : rect.right - 2
-        const start = (horizontal ? rect.x : rect.y) + 18
-        const end = (horizontal ? rect.right : rect.bottom) - 18
-        if (end <= start) return
-        let distance = 48 * renderScale, position = -1, closestIndex = 0
-        for (let j = 0; j < path.length; j += 3) {
-            const p = path[j], axis = horizontal ? p[0] : p[1]
-            if (axis < start || axis > end) continue
-            const d = Math.abs((horizontal ? p[1] : p[0]) - fixed)
-            if (d < distance) { distance = d; position = axis; closestIndex = j }
-        }
-        if (position < 0) return
-        const size = Math.min(42 * renderScale, (end - start) * 0.18)
-        const a = Math.max(start, position - size), b = Math.min(end, position + size)
-        const visibility = 1 - distance / Math.max(1, 48 * renderScale)
-        ctx.beginPath()
-        ctx.moveTo(horizontal ? a : fixed, horizontal ? fixed : a)
-        ctx.lineTo(horizontal ? b : fixed, horizontal ? fixed : b)
-        let echoColor = palette
-        if (resolvedPalette && resolvedPalette.length > 1 && Number.isFinite(seed)) {
-            const index = Math.round(closestIndex / Math.max(1,path.length-1) * (resolvedPalette.length-1))
-            echoColor = String(resolvedPalette[(index + Math.abs(seed)) % resolvedPalette.length])
-        }
-        ctx.strokeStyle = echoColor
-        ctx.globalAlpha = Math.min(0.19, gain * visibility * 0.32)
-        ctx.lineWidth = Math.max(1, 4 * renderScale); ctx.stroke()
-        ctx.globalAlpha = Math.min(0.60, gain * visibility * 0.85)
-        ctx.lineWidth = Math.max(0.7, renderScale); ctx.stroke()
-        ctx.globalAlpha = 1
-    }
-
-    function drawSceneRoute(ctx, points, seed, lineWidth, alpha, palette, opticalPanel, opticalEdge) {
+    function drawSceneRoute(ctx, points, seed, lineWidth, alpha, palette) {
         if (points.length < 4)
             return
-        alpha *= fieldIntensity * (setting("profile", "living") === "focus" ? 0.55 : 1)
-        if (alpha < 0.005) return
         const routeWidth = lineWidth
-        const geometry = sceneRouteGeometry(points, routeWidth)
-        const samples = geometry.samples
-        const strokeWidth = Math.max(0.48, routeWidth * 0.029)
-        const frame = prepareRouteFrame(seed, routeWidth)
-        const shared = []
-        for (let j = 0; j <= samples; j++)
-            shared.push(prepareRoutePoint(sceneRouteSample(points, j / samples, geometry.bases[j]), j / samples, frame))
-        palette = sceneRoutePalette(ctx, points, palette, seed)
-        const immersive = setting("profile", "living") === "immersive"
-        const density = Math.max(0.3, Math.min(1.5, Number(setting("flowDensity", 100)) / 100))
-        const count = Math.max(3, Math.min(32, Math.round((immersive ? 29 : 19)
-            * fiberBudget * density)))
-        const routes = [], envelopes = []
-        const branch = Math.max(0, Math.min(1.5, Number(setting("branching", 95)) / 100))
-        const micro = Math.max(0, Math.min(1.5, Number(setting("microstructure", 80)) / 100))
-        const sculptStrength = branch * (setting("profile", "living") === "focus" ? 0.35 : 1)
-        for (let j = 0; j <= samples; j++) {
-            const u = j / samples
-            const env = shared[j].sinU
-            const lobe = Math.sin(u * 5.2 + seed * 0.37)
-            envelopes.push(routeWidth * env * env * (0.28 + 0.32 * lobe * lobe))
-        }
-        for (let strand = 0; strand < count; strand++) {
-            const f = (strand / (count - 1) * 2 - 1)
-            const path = []
-            for (let j = 0; j <= samples; j++) {
-                const p = sampleSceneRoute(points, j / samples, f, seed, routeWidth, f * 0.55, null, frame, shared[j])
-                path.push(sculptStrength > 0 ? sculptRoutePoint(p, shared[j], f, envelopes[j], sculptStrength) : p)
-            }
-            routes.push(path)
-        }
-        const silk = Number(setting("fiberSilk", 90)) / 100
-        const folds = Math.max(0, Math.min(1.5, Number(setting("silkFolds", 95)) / 100))
-        drawPhotonicSilk(ctx, routes, samples, palette, alpha, silk, folds)
-        ctx.strokeStyle = palette
-        ctx.lineCap = "round"; ctx.lineJoin = "round"
-        // Three luminance groups + one highlight group: strokes are batched.
-        const bloom = Math.max(0, Math.min(1.5, Number(setting("bloom", 95)) / 100))
-        const groups = [[], [], [], []]
-        for (let strand = 0; strand < count; strand++) {
-            const hot = strand === Math.floor(count / 2) || strand === 0 || strand === count - 1
-            const bin = hot ? 3 : Math.min(2, Math.floor((0.5 + 0.5 * Math.cos(strand * 2.399 + seed)) * 3))
-            groups[bin].push(routes[strand])
-        }
-        for (let bin = 0; bin < groups.length; bin++) {
-            if (!groups[bin].length) continue
+        const samples = sceneRouteSteps(points, routeWidth)
+        const strokeWidth = Math.max(0.45, routeWidth * 0.045)
+        for (let strand = -1; strand <= 1; strand++) {
             ctx.beginPath()
-            for (let k = 0; k < groups[bin].length; k++) appendFiberPath(ctx, groups[bin][k])
-            if (bin === 3 && opticsBudget > 0.25 && bloom > 0) {
-                // Far/near/core bands, one shared path. The most expensive
-                // wide halo is first to disappear under optical pressure.
-                if (opticsBudget > 0.78) {
-                    ctx.globalAlpha = Math.min(0.075, alpha * 0.10 * opticsBudget * bloom)
-                    ctx.lineWidth = strokeWidth * 15; ctx.stroke()
-                }
-                ctx.globalAlpha = Math.min(0.19, alpha * 0.25 * opticsBudget * bloom)
-                ctx.lineWidth = strokeWidth * 6.5; ctx.stroke()
-                ctx.globalAlpha = Math.min(0.34, alpha * 0.42 * opticsBudget * bloom)
-                ctx.lineWidth = strokeWidth * 2.8; ctx.stroke()
+            for (let sample = 0; sample <= samples; sample++) {
+                const u = sample / samples
+                const point = sampleSceneRoute(points, u, strand * 0.72,
+                    seed, routeWidth, strand * 0.38)
+                if (sample === 0)
+                    ctx.moveTo(point[0], point[1])
+                else
+                    ctx.lineTo(point[0], point[1])
             }
-            ctx.globalAlpha = Math.min(0.92, alpha * (bin === 3 ? 1.17 : 0.57 + bin * 0.10))
-            ctx.lineWidth = Math.max(0.38, strokeWidth * (bin === 3 ? 1.03 : 0.48 + bin * 0.055))
-            ctx.stroke()
-        }
-        // Fine peripheral strands: reuse existing paths, offset only the middle.
-        if (micro > 0 && fiberBudget > 0.48 && samples > 24) {
-            ctx.beginPath()
-            const extra = Math.min(6, Math.floor(micro * 4 * fiberBudget))
-            for (let k = 0; k < extra; k++) {
-                const strand = k % 2 ? count - 1 : 0, side = k % 2 ? 1 : -1
-                const path = routes[strand]
-                for (let j = 0; j <= samples; j++) {
-                    const u = j / samples, b = shared[j].base
-                    const d = side * envelopes[j] * (0.12 + k * 0.085) * (0.7 + 0.3 * Math.sin(u * 13 + k))
-                    const x = path[j][0] + b.nx * d, y = path[j][1] + b.ny * d
-                    if (!j) ctx.moveTo(x,y); else ctx.lineTo(x,y)
-                }
-            }
-            if (extra > 0) {
-                ctx.globalAlpha = Math.min(0.38, alpha * 0.42 * micro)
-                ctx.lineWidth = Math.max(0.38, strokeWidth * 0.38); ctx.stroke()
-            }
-        }
-        const reflection = Math.max(0, Math.min(1.5, Number(setting("reflection", 85)) / 100))
-        drawOpticalEcho(ctx, routes[Math.floor(count / 2)], opticalPanel, opticalEdge,
-            palette, reflection * alpha * opticsBudget, seed)
-        const resonance = Math.max(0, Math.min(1.5, Number(setting("resonance", 75)) / 100))
-        const focus = Math.max(0, Math.min(1.5, Number(setting("lightFocus", 85)) / 100))
-        if (resonance > 0 && opticsBudget > 0.35 && samples > 20) {
-            // Decorative traveling highlights: bounded, batched, on actual
-            // fiber paths; independent from runtime transfer signals.
             ctx.strokeStyle = palette
-            ctx.beginPath()
-            const clusters = opticsBudget > 0.75 ? 4 : 2
-            for (let i=0;i<clusters;i++) {
-                const u=((phase*0.022+seed*0.113+i*0.31)%1+1)%1
-                const j=Math.min(samples-2,Math.floor(u*samples))
-                const p=routes[Math.min(count-1,Math.floor((i+1)*count/(clusters+1)))]
-                const tail=Math.max(0,j-Math.max(2,Math.round(samples*0.026*focus)))
-                ctx.moveTo(p[tail][0],p[tail][1])
-                for(let k=tail+1;k<=j+2;k++) ctx.lineTo(p[k][0],p[k][1])
-            }
-            if (focus > 0 && bloom > 0 && opticsBudget > 0.75) {
-                ctx.globalAlpha=Math.min(0.17,alpha*0.22*focus*resonance*bloom)
-                ctx.lineWidth=Math.max(3,strokeWidth*7.0); ctx.stroke()
-            }
-            ctx.globalAlpha=Math.min(0.75,alpha*0.72*resonance*opticsBudget)
-            ctx.lineWidth=Math.max(0.8,strokeWidth*1.5); ctx.stroke()
-            ctx.beginPath()
-            const beads=Math.min(14,Math.floor(samples/10*opticsBudget))
-            for(let k=0;k<beads;k++) {
-                const u=((phase*0.018+seed*0.173+k*0.618)%1+1)%1
-                const p=routes[(k*7+1)%count][Math.min(samples,Math.floor(u*samples))]
-                ctx.moveTo(p[0],p[1]);ctx.lineTo(p[0]+0.55,p[1])
-            }
-            if (beads>0) {
-                ctx.globalAlpha=Math.min(0.72,alpha*0.88*resonance)
-                ctx.lineWidth=Math.max(1.25,strokeWidth*1.5);ctx.stroke()
-            }
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            ctx.globalAlpha = alpha * (strand === 0 ? 1 : 0.58)
+            ctx.shadowColor = String(energyColor)
+            ctx.shadowBlur = strokeWidth * 2.8
+            ctx.lineWidth = strand === 0 ? strokeWidth * 1.7 : strokeWidth * 2.4
+            ctx.stroke()
+            ctx.shadowBlur = 0
+            ctx.globalAlpha *= 0.72
+            ctx.lineWidth = Math.max(0.35, strokeWidth * 0.56)
+            ctx.stroke()
         }
         ctx.globalAlpha = 1
     }
@@ -983,68 +610,50 @@ Item {
         ctx.restore()
     }
 
-    function drawSceneRoutes(ctx, palette, collector) {
-        const emitRoute = collector || function(points, seed, lineWidth, alpha, panel, edge) {
-            root.drawSceneRoute(ctx, points, seed, lineWidth, alpha, palette, panel, edge)
-        }
+    function drawSceneRoutes(ctx, palette) {
         const sidebar = sceneRect("chatHistoryPanel")
         const workspace = sceneRect("mainWorkspacePane")
         const context = sceneRect("contextPane")
         const heading = sceneRect("pageHeading")
-        const core = sceneRect("heroCore") || sceneRect("overviewLivingCore") || sceneRect("conversationLivingCore")
+        const core = sceneRect("overviewLivingCore") || sceneRect("conversationLivingCore")
         const composer = sceneRect("taskComposerPanel")
         const chat = sceneRect("forgeChatPane")
         const network = sceneRect("forgeAgentNetwork")
         const routeWidth = Math.max(10, Math.min(26, Math.min(width, height) * 0.024))
             * renderScale
-        const rightEdge = context ? context.x - 8 * renderScale : workspace ? workspace.right : canvasField.width
+        const rightEdge = context ? context.x - 8 : workspace ? workspace.right : width
 
         if (workspace && heading && core) {
             const centerY = heading.y + heading.height * 0.52
-            const amplitude = Math.min(heading.height * 0.34, 52 * renderScale)
-            const x0 = workspace.x - 8 * renderScale
-            const span = Math.max(1, rightEdge - x0)
-            // Fixed asymmetric backbone; movement comes from the live fiber field.
-            // This preserves the silhouette and makes spline normals cacheable.
-            const shape = [[0, 0.48], [0.12, -0.76], [0.26, 0.62],
-                [0.40, -0.54], [0.53, 0.56], [0.68, -0.88],
-                [0.82, 0.70], [1, -0.17]]
-            const label = sceneRect("forgeHeadingText")
-            const points = shape.map(function(p) {
-                const x = x0 + span * p[0]
-                let y = centerY + amplitude * p[1]
-                // Blend the path towards the actual core position, then guide it
-                // under the protected title where there is sufficient room.
-                const coreInfluence = Math.max(0, 1 - Math.abs(x-core.centerX) / Math.max(1, span*0.19))
-                y += (core.centerY - centerY) * coreInfluence * coreInfluence * 0.55
-                if (label && label.bottom + 14 * renderScale < heading.bottom) {
-                    const d = Math.max(0, label.x - x, x - label.right)
-                    const blend = Math.max(0, 1 - d / Math.max(1, 160 * renderScale))
-                    const soft = blend * blend * (3 - 2 * blend)
-                    y += Math.max(0, label.bottom + 48 * renderScale - y) * soft
-                }
-                return [x, y]
-            })
-            emitRoute(points, 1, routeWidth * 1.68, 0.74, heading, "bottom")
-            if (opticsBudget > 0.40)
-                emitRoute(points, 9, routeWidth * 1.10, 0.32)
+            const amplitude = Math.min(heading.height * 0.38, 20 * renderScale)
+            const points = []
+            for (let index = 0; index <= 12; index++) {
+                const u = index / 12
+                points.push([
+                    workspace.x - 12 + (rightEdge - workspace.x + 24) * u,
+                    centerY + Math.sin(u * Math.PI * 5 + phase * 0.22) * amplitude
+                        + Math.sin(u * Math.PI * 2) * 4 * renderScale
+                ])
+            }
+            drawSceneRoute(ctx, points, 1, routeWidth * 1.35, 0.16, palette)
+            drawSceneRoute(ctx, points, 9, routeWidth * 1.05, 0.11, palette)
         }
 
         if (sidebar && workspace && heading) {
             const edge = sidebar.right
             const points = [
-                [edge - 4, heading.y + 9 * renderScale],
-                [edge + 15 * renderScale, heading.y + heading.height * 0.35],
+                [edge - 12, heading.y - 8],
+                [edge + 5, heading.y + heading.height * 0.35],
                 [edge - 4, heading.bottom + 12],
-                [edge + 19 * renderScale, workspace.y + workspace.height * 0.36],
+                [edge + 8, workspace.y + workspace.height * 0.36],
                 [edge - 8, workspace.y + workspace.height * 0.63],
                 [edge + 7, composer ? composer.y - 12 : workspace.bottom - 42],
                 [edge - 18, composer ? composer.centerY : workspace.bottom - 12]
             ]
-            emitRoute(points, 20, routeWidth * 1.26, 0.51, sidebar, "right")
+            drawSceneRoute(ctx, points, 20, routeWidth * 1.15, 0.14, palette)
         }
 
-        if (composer) {
+        if (composer && composer.visible) {
             const y = composer.y + 3
             const points = [
                 [composer.x - 8, y + 14],
@@ -1055,25 +664,19 @@ Item {
                 [composer.x + composer.width * 0.88, y - 4],
                 [Math.min(rightEdge, composer.right + 8), y + 5]
             ]
-            emitRoute(points, 42, routeWidth * 1.49, 0.61, composer, "top")
-            if (opticsBudget > 0.35 && Number(setting("circulation", 70)) > 0) {
-                const bottom = composer.bottom - 3 * renderScale
-                emitRoute([[composer.x, bottom],
-                    [composer.x + composer.width * 0.27, bottom + 12 * renderScale],
-                    [composer.x + composer.width * 0.66, bottom - 12 * renderScale],
-                    [composer.right, bottom]], 52, routeWidth * 0.82, 0.16)
-            }
+            drawSceneRoute(ctx, points, 42, routeWidth * 1.1, 0.15, palette)
         }
 
         if (context && (chat || network)) {
+            const source = chat || network
             const points = [
-                [context.x - 12, context.y + 10 * renderScale],
-                [context.x - 35 * renderScale, context.y + context.height * 0.24],
-                [context.x + 12 * renderScale, context.y + context.height * 0.46],
-                [context.x - 19, context.y + context.height * 0.73],
-                [context.x - 8, context.bottom - 18]
+                [source.right - 12, source.centerY],
+                [context.x - 18, source.centerY - 18],
+                [context.x - 7, context.y + context.height * 0.28],
+                [context.x + 4, context.y + context.height * 0.58],
+                [context.x - 10, context.bottom - 18]
             ]
-            emitRoute(points, 58, routeWidth * 1.28, 0.49, context, "left")
+            drawSceneRoute(ctx, points, 58, routeWidth, 0.10, palette)
         }
 
         if (chat && network) {
@@ -1087,13 +690,7 @@ Item {
                 [right.x + right.width * 0.20, rightY + 16 * renderScale],
                 [right.x + right.width * 0.62, rightY]
             ]
-            emitRoute(points, 101, routeWidth * 0.95, 0.12)
-            const bottom = network.bottom - 9 * renderScale
-            if (network.height > 100 * renderScale)
-                emitRoute([[network.x, bottom - 8 * renderScale],
-                    [network.x + network.width * 0.23, bottom - 30 * renderScale],
-                    [network.x + network.width * 0.60, bottom + 4 * renderScale],
-                    [network.right, bottom - 14 * renderScale]], 90, routeWidth * 1.30, 0.53, network, "bottom")
+            drawSceneRoute(ctx, points, 101, routeWidth * 0.95, 0.10, palette)
         }
     }
 
@@ -1108,144 +705,21 @@ Item {
         && GraphicsInfo.api !== GraphicsInfo.Unknown
     // Native multi-window RHI scenes can draw a valid QSB while Qt keeps the
     // status at Uncompiled. Fall back only for an explicit shader error.
-    // Canonical reference engine is the primary Jubilee path. Old renderer
-    // choices remain explicit and independent of the optional WebEngine module.
-    readonly property bool referenceRequested: themeName === "jubilee"
-        && ["auto", "reference-canvas"].indexOf(String(setting("renderer", "auto"))) >= 0
-    readonly property bool useReferenceField: referenceLoader.status === Loader.Ready
-        && referenceLoader.item && referenceLoader.item.usable && !referenceLoader.item.failed
-    readonly property real displayPhase: useReferenceField ? referenceLoader.item.referencePhase : phase
-    readonly property real displayPulse: useReferenceField ? referenceLoader.item.referencePulse : phase
-    readonly property string displayTint: useReferenceField ? referenceLoader.item.referenceTint : ""
-    function photonicSnapshot() {
-        const rects = ({}), masks = [], colors = [], marks = [], activeAgents = []
-        function convert(r) { return r ? {x:r.x,y:r.y,w:r.width,h:r.height} : null }
-        function map(key, names) {
-            for (const name of names) { const r = convert(sceneItemRect(name)); if (r) { rects[key]=r; return r } }
-            return null
-        }
-        function protect(name, pad) { const r = convert(sceneItemRect(name)); if (r) { r.pad=pad; masks.push(r) } }
-        if (setting("spatialMorph",false)) map("workspace", ["mainWorkspacePane"])
-        map("sidebar", ["chatHistoryPanel"])
-        map("context", ["contextPane"])
-        map("hero", ["overviewHeroStrip", "pageHeading"])
-        map("heroCore", ["heroCore", "overviewLivingCore", "conversationLivingCore"])
-        // On pages without a core no synthetic hero route is created.
-        map("composer", ["taskComposerPanel"])
-        map("chat", ["forgeChatPane"])
-        map("orchestration", ["forgeAgentNetwork", "agentNetworkPanel"])
-        map("graphArea", ["agentNetworkGraph"])
-        map("graphCore", ["agentNetworkCore"])
-        const protectedNames = protectedSceneNames()
-        // Preserve the gutters around large reading surfaces; actual text remains masked.
-        for (const name of protectedNames) {
-            const large = ["chatHistoryPanel", "contextPane", "chatTranscript"].indexOf(name)>=0
-            protect(name, large ? -4 : 2)
-        }
-        for (const name of ["heroCore", "overviewLivingCore", "conversationLivingCore", "agentNetworkCore", "agentNetworkCoreLabel", "agentNetworkHeader", "agentNetworkTabs"])
-            protect(name, 3)
-        // The Forge heading itself is not a text mask when its individual labels exist.
-        // Non-chat pages conservatively protect their central body from overlay glare.
-        if (workMode !== "forge" && workMode !== "overview") protect("mainWorkspacePane", -4)
-        for (let i=0;i<6;i++) {
-            const name="agentNetworkNode_"+i, r=map("node"+i,[name])
-            if (!r) { colors.push(null); continue }
-            protect(name, 3)
-            const node=sceneTargets[name]
-            const c=node && node.agentAccent ? String(node.agentAccent) : ""
-            colors.push(/^#[0-9a-fA-F]{6}$/.test(c)?c:null)
-            const agentName=node && node.modelData ? String(node.modelData.name || "") : ""
-            if (agentName && (semanticActivity.activeNames || []).indexOf(agentName.toLowerCase()) >= 0) activeAgents.push(i)
-            for (const mark of lifecycleMarks) if (agentName && mark.name===agentName)
-                marks.push({index:i,timestamp:Number(mark.timestamp),direction:mark.direction,failed:!!mark.failed})
-        }
-        const focusRect = sceneFocusRect()
-        const state = ({dormant:0,awake:0,thinking:1,exploring:2,executing:3,verifying:4,completed:5,attention:6})[organismState]
-        return {version:1,rects:rects,masks:masks,colors:colors,marks:marks,
-            settings:JubileeReference.sanitizeVisual(visualSettings),
-            renderer:setting("renderer","auto")==="reference-canvas"?"canvas":"auto",
-            state:state===undefined?0:state,view:workMode,typing:typing,reading:reading,smartComposition:setting("smartComposition",false),spatialMorph:setting("spatialMorph",false),luxOptics:setting("luxOptics",false),harmonia:setting("harmonia",false),
-            semantic:{activity:semanticActivity.activity || "neutral",family:semanticActivity.family || "neutral",mode:semanticActivity.mode || "",parallel:!!semanticActivity.parallel}, activeAgents:activeAgents, semanticEnabled:setting("semanticChoreography",true), compositionEnabled:setting("aureaComposition",false),
-            motion:effectiveMotionEnabled,active:active&&visible&&windowActive,
-            pointer:{x:pointerX*width,y:pointerY*height,active:pointerStrength>0.02},
-            focus:focusRect?{x:focusRect.centerX-focusRect.width/2,y:focusRect.centerY-focusRect.height/2,w:focusRect.width,h:focusRect.height}:null,
-            clicks:photonicClicks}
-    }
-    readonly property bool nativeRequested: setting("renderer", "auto") === "native"
-    readonly property bool useNativeField: nativeLoader.status === Loader.Ready
-        && nativeLoader.item && nativeLoader.item.usable
-    property var nativeRouteSpecs: []
-    property var nativeRegions: []
-    function refreshNativeScene() {
-        if (!nativeRequested || !hardwareRendering || themeName !== "jubilee") {
-            nativeRouteSpecs = []; nativeRegions = []; return
-        }
-        nativeRouteSpecs = nativeRoutes()
-        nativeRegions = nativeProtection()
-    }
-    function nativeRoutes() {
-        // Called only on geometry/quality/settings changes, not on the phase.
-        const w = canvasField.width, h = canvasField.height
-        if (w <= 1 || h <= 1) return []
-        beginSceneRectPass()
-        const result = []
-        drawSceneRoutes(null, null, function(points, seed, lineWidth, alpha) {
-            if (result.length >= 12) return
-            const opacity = Math.max(0.001, Math.min(1, alpha))
-            result.push({points: points.map(function(point) {
-                return [Math.max(-2, Math.min(2, point[0]/w)), Math.max(-2, Math.min(2, point[1]/h))]
-            }), width: Math.max(1, Math.min(200, lineWidth / root.renderScale)), opacity: opacity})
-        })
-        return result
-    }
-    function nativeProtection() {
-        const rev = sceneGeometryRevision
-        if (width <= 0 || height <= 0) return []
-        // Merge related reading targets into no more than eight conservative
-        // rectangles. The final HDR compositor applies protection after bloom.
-        const groups = [["topbarNavigationRow"], ["sidebarPrimaryNavigation", "sidebarProjectNavigation", "chatHistoryList", "chatHistoryPanel"],
-            ["contextPane", "contextTabs"], ["chatTranscript", "intellectusPage"], ["taskComposer"],
-            ["forgeWorkspaceTabs", "forgeTaskProgressStrip", "persistentTaskWorkspaceTabs", "intellectusShelf"], heroProtectionNames, forgeProtectionNames.concat(["pageHeading"])]
-        const required = protectedSceneNames()
-        const result = []
-        for (const group of groups) {
-            let x = width, y = height, right = 0, bottom = 0
-            for (const name of group) {
-                if (required.indexOf(name) < 0) continue
-                const r = sceneItemRect(name)
-                if (!r) continue
-                x = Math.min(x, r.x); y = Math.min(y, r.y)
-                right = Math.max(right, r.right); bottom = Math.max(bottom, r.bottom)
-            }
-            x = Math.max(0, x); y = Math.max(0, y)
-            right = Math.min(width, right); bottom = Math.min(height, bottom)
-            if (right > x && bottom > y)
-                result.push(Qt.vector4d(x/width, y/height, (right-x)/width, (bottom-y)/height))
-        }
-        return result
-    }
-    readonly property bool useGpuField: !useReferenceField && !useNativeField && hardwareRendering
+    readonly property bool useGpuField: hardwareRendering
         && setting("renderer", "auto") !== "canvas"
         && gpuField.status !== ShaderEffect.Error
-        && gpuFieldComposite.status !== ShaderEffect.Error
-        && (!gpuBloomEnabled || (bloomBlurHorizontal.status !== ShaderEffect.Error
-            && bloomBlurVertical.status !== ShaderEffect.Error))
     readonly property vector4d gpuShaderStatusCodes: Qt.vector4d(
         gpuField.status, bloomBlurHorizontal.status,
         bloomBlurVertical.status, gpuFieldComposite.status)
-    readonly property string rendererName: useReferenceField ? referenceLoader.item.rendererName
-        : referenceRequested && (referenceLoader.status === Loader.Error || (referenceLoader.item && referenceLoader.item.failed)) ? "Qt Quick · reference unavailable (fallback)"
-        : useNativeField ? "Apotheosis · Native R10 (experimental)"
-        : nativeRequested ? (useGpuField ? "Qt Quick GPU · native fallback" : "Canvas 2D · native fallback")
-        : useGpuField ? "Qt Quick GPU · QSB"
-        : hardwareRendering && setting("renderer", "auto") !== "canvas"
+    readonly property string rendererName: useGpuField ? "Qt Quick GPU · QSB"
+        : hardwareRendering && gpuField.status === ShaderEffect.Error
             ? "Canvas 2D · QSB fallback" : "Canvas 2D"
     readonly property real deviceScale: Window.window ? Math.max(1, Window.window.devicePixelRatio) : 1
     readonly property real estimatedPixels: Math.max(1, width * height * deviceScale * deviceScale)
     readonly property real qualityScale: setting("adaptive", "auto") === "off" ? 1.0
         : setting("adaptive", "auto") === "calm" ? 0.82
         : loadPressure === 0 ? 1.0 : loadPressure === 1 ? 0.90 : 0.78
-    readonly property real renderPixelBudget: (nativeRequested && hardwareRendering) || useGpuField ? 2800000 : 1250000
+    readonly property real renderPixelBudget: useGpuField ? 2800000 : 1250000
     readonly property real renderScale: Math.min(1, qualityProfile.dpr / deviceScale,
         Math.sqrt(renderPixelBudget / estimatedPixels)) * qualityScale
     readonly property size gpuFieldTextureSize: Qt.size(
@@ -1285,10 +759,9 @@ Item {
     readonly property real fieldIntensity: (themeName === "jubilee" ? 1.0
         : themeName === "graphite" ? 0.86
         : themeName === "verdant" ? 0.72 : 0.55)
-        * Math.max(0, Math.min(1.5, Number(setting("intensity", 100)) / 100)) * contextCalm
+        * Math.max(0, Math.min(1.5, Number(setting("intensity", 100)) / 100))
     readonly property bool windowActive: !Window.window || Window.window.active
     readonly property bool shouldAnimate: effectiveMotionEnabled && active && visible && windowActive
-        && fieldIntensity > 0 && Number(setting("speed", 100)) > 0
 
     function resetAdaptiveSampler() {
         lastFrameAt = 0
@@ -1300,26 +773,6 @@ Item {
 
     clip: true
     Component.onCompleted: Qt.callLater(root.refreshSceneTargets)
-    Loader {
-        id: referenceLoader
-        parent: root.Window.window ? root.Window.window.contentItem : root
-        anchors.fill: parent
-        z: 50
-        enabled: false
-        active: root.referenceRequested && root.hardwareRendering
-        visible: active && (status !== Loader.Error) && (!item || !item.failed)
-        source: active ? "ReferencePhotonic.qml" : ""
-        onLoaded: { item.fieldHost = root; Qt.callLater(root.refreshSceneTargets) }
-    }
-    Loader {
-        id: nativeLoader
-        anchors.fill: parent
-        z: 2
-        active: root.nativeRequested && root.hardwareRendering && root.themeName === "jubilee"
-        source: active ? "NativeApotheosis.qml" : ""
-        visible: root.useNativeField
-        onLoaded: { item.fieldHost = root; Qt.callLater(root.refreshNativeScene) }
-    }
     ShaderEffect {
         id: gpuRouteBase
         objectName: "livingFieldRouteBase"
@@ -1639,12 +1092,11 @@ Item {
         height: Math.max(1, root.height * root.renderScale)
         scale: root.renderScale > 0 ? 1 / root.renderScale : 1
         transformOrigin: Item.TopLeft
-        visible: !root.useReferenceField && !root.useGpuField && !root.useNativeField
+        visible: !root.useGpuField
         z: 2
         renderStrategy: Canvas.Cooperative
         antialiasing: true
         contextType: "2d"
-        property var frameFocus: null
 
         function rgba(colour, alpha) {
             return "rgba(" + Math.round(colour.r * 255) + ","
@@ -1689,7 +1141,7 @@ Item {
                     + root.phase * 0.7) * falloff * interaction.boost * interaction.life
             }
             if (root.setting("magnetic", true)) {
-                const focus = frameFocus
+                const focus = root.sceneFocusRect()
                 if (focus) {
                     const dx = focus.centerX * root.renderScale - x
                     const dy = focus.centerY * root.renderScale - y
@@ -1976,22 +1428,18 @@ Item {
         }
 
         onPaint: {
-            root.beginSceneRectPass()
             const ctx = getContext("2d")
             ctx.reset()
-            ctx.clearRect(0, 0, width, height)
-            if (root.fieldIntensity <= 0) return
-            frameFocus = root.setting("interactive", true) && root.effectiveMotionEnabled
-                && root.setting("magnetic", true) ? root.sceneFocusRect() : null
             ctx.globalCompositeOperation = "lighter"
 
             const palette = ctx.createLinearGradient(0, 0, width, 0)
             palette.addColorStop(0, rgba(root.energyColor, 0))
-            for (let i = 0; i < root.resolvedPalette.length; i++) {
-                palette.addColorStop(0.10 + 0.82 * i / Math.max(1, root.resolvedPalette.length - 1),
-                    rgba(Qt.color(String(root.resolvedPalette[i])), 0.82))
-            }
-            palette.addColorStop(1, rgba(root.fifthEnergyColor, 0))
+            palette.addColorStop(0.22, rgba(root.energyColor, 0.78))
+            palette.addColorStop(0.42, rgba(root.secondaryEnergyColor, 0.82))
+            palette.addColorStop(0.62, rgba(root.tertiaryEnergyColor, 0.82))
+            palette.addColorStop(0.80, rgba(root.fourthEnergyColor, 0.84))
+            palette.addColorStop(0.93, rgba(root.fifthEnergyColor, 0.72))
+            palette.addColorStop(1, rgba(root.energyColor, 0))
 
             const phase = root.phase
             if (root.setting("strata", true)) {
@@ -2019,11 +1467,8 @@ Item {
             const textClearStart = width * 0.48
             const topY = height * (0.16 + Math.sin(phase * 0.24) * 0.014)
             const amplitude = Math.min(height * 0.082, 70)
-            const anchoredHero = !!root.sceneRect("pageHeading") && !!(root.sceneRect("heroCore")
-                || root.sceneRect("overviewLivingCore") || root.sceneRect("conversationLivingCore"))
-            const ambientHeroScale = anchoredHero ? 0.20 : 1.0
             ribbon(ctx, textClearStart, width, topY, amplitude * 0.76, 0, palette,
-                Math.max(0.9, width * 0.00125), root.fieldIntensity * 0.58 * ambientHeroScale)
+                Math.max(0.9, width * 0.00125), root.fieldIntensity * 0.58)
             const hierarchy = Math.max(0.3, Math.min(1.5,
                 Number(root.setting("hierarchy", 85)) / 100))
             const density = Math.max(0.3, Math.min(1.5,
@@ -2032,13 +1477,13 @@ Item {
                 root.qualityProfile.fibers / 6 * hierarchy * density))
             const upperCount = Math.max(3,
                 Math.round(upperBaseCount * root.pressureFiberBudget))
-            for (let lane = 0; lane < upperCount && !anchoredHero; lane++) {
+            for (let lane = 0; lane < upperCount; lane++) {
                 const spread = lane - (upperCount - 1) * 0.5
                 flowFiber(ctx, width * 0.46, width, topY, amplitude * 0.72,
                     spread * height * 0.008, spread * 0.12, palette,
                     Math.max(0.68, width * 0.00068), root.fieldIntensity * 0.42)
             }
-            if (root.opticsBudget > 0.32 && !anchoredHero) {
+            if (root.opticsBudget > 0.32) {
                 const bandCount = Math.min(upperCount - 1, 8)
                 for (let band = 0; band < bandCount; band++) {
                     const lowerLane = band - (upperCount - 1) * 0.5
@@ -2049,7 +1494,7 @@ Item {
                 }
             }
 
-            const photonCount = !anchoredHero && root.setting("transfers", true)
+            const photonCount = root.setting("transfers", true)
                 && root.setting("neural", true)
                 ? Math.max(1, Math.round(
                     root.qualityProfile.particles * root.pressureParticleBudget / 4)) : 0
@@ -2067,7 +1512,7 @@ Item {
             }
 
             const midY = height * (0.50 + Math.sin(phase * 0.18) * 0.022)
-            if (root.detailLevel > 0.56 && !root.sceneRect("forgeChatPane")) {
+            if (root.detailLevel > 0.56) {
                 for (let lane = 0; lane < 4; lane++) {
                     const spread = lane - 1.5
                     flowFiber(ctx, width * 0.12, width * 0.94, midY,
@@ -2080,10 +1525,8 @@ Item {
 
             // Orbiting currents frame the living core; paired edge braids add
             // depth without sending bright strands through the text column.
-            const actualCore = root.sceneRect("heroCore") || root.sceneRect("overviewLivingCore")
-                || root.sceneRect("conversationLivingCore")
-            const coreX = actualCore ? actualCore.centerX : width * 0.77
-            const coreY = actualCore ? actualCore.centerY : height * 0.19
+            const coreX = width * 0.77
+            const coreY = height * 0.19
             const coreMorph = Number(root.setting("coreMorph", 80)) / 100
             const coreEvolution = Number(root.setting("coreEvolution", 85)) / 100
             const orbitBaseX = Math.min(width * 0.12, height * 0.22)
@@ -2211,18 +1654,6 @@ Item {
             root.drawSceneInteractions(ctx)
             root.drawSceneRoutes(ctx, palette)
             root.drawSceneCaustics(ctx)
-            ctx.globalCompositeOperation = "destination-out"
-            ctx.globalAlpha = 0.88
-            ctx.fillStyle = "#000000"
-            const protectedNames = root.protectedSceneNames()
-            for (let i = 0; i < protectedNames.length; i++) {
-                const rect = root.sceneRect(protectedNames[i])
-                if (!rect || rect.width < 1 || rect.height < 1) continue
-                const textMask = root.heroProtectionNames.indexOf(protectedNames[i]) >= 0
-                    || root.forgeProtectionNames.indexOf(protectedNames[i]) >= 0
-                root.eraseReadingMask(ctx, rect, textMask, root.renderScale)
-            }
-            ctx.globalAlpha = 1
             ctx.globalCompositeOperation = "source-over"
         }
 
@@ -2235,14 +1666,14 @@ Item {
         id: pointerFade
         interval: 35
         repeat: true
-        running: root.shouldAnimate && root.pointerStrength > 0
+        running: root.effectiveMotionEnabled && root.active && root.pointerStrength > 0
         onTriggered: root.pointerStrength = Math.max(0, root.pointerStrength - 0.04)
     }
 
     Timer {
         interval: 40
         repeat: true
-        running: root.shouldAnimate && root.interactions.length > 0
+        running: root.active && root.effectiveMotionEnabled && root.interactions.length > 0
         onTriggered: {
             const next = []
             for (let index = 0; index < root.interactions.length; index++) {
@@ -2257,25 +1688,16 @@ Item {
     }
 
     Timer {
-        interval: 300
+        interval: 180
         repeat: true
-        running: root.active && root.visible && root.windowActive
-        onTriggered: root.refreshSceneTargets()
-    }
-    // Material focus remains useful even when Qt WebEngine is unavailable.
-    // The fallback light equations are deliberately not advertised as equivalent.
-    Timer {
-        interval: 150
-        repeat: true
-        triggeredOnStart: true
-        running: root.smartComposition && !root.useReferenceField && root.active && root.visible && root.windowActive
-        onTriggered: root.localCompositionPlan = Composition.attentionPlan(root.photonicSnapshot())
+        running: root.active
+        onTriggered: root.sceneGeometryRevision++
     }
 
     Timer {
         interval: 40
         repeat: true
-        running: root.shouldAnimate && root.memoryGlow > 0
+        running: root.active && root.memoryGlow > 0
             && Number(root.setting("memory", 90)) > 0
         onTriggered: root.memoryGlow = Math.max(0, root.memoryGlow
             - interval / (2500 + Number(root.setting("memory", 90)) * 75))
@@ -2306,66 +1728,58 @@ Item {
 
             // Adapt after repeated stalls. Recover when at least 36 of the last
             // 48 samples fit the budget, tolerating occasional scheduler jitter.
-            if (root.setting("adaptive", "auto") !== "off") {
-                root.qualityWindowSamples += 1
-                if (elapsed > expected * 4) {
-                    // One long pause can be a resize or app switch; repeated long
-                    // pauses count as severe pressure without overreacting once.
-                    root.overloadSamples = Math.min(3, root.overloadSamples + 2)
-                } else if (elapsed > expected * 1.55) {
-                    root.overloadSamples += 1
-                } else {
-                    root.overloadSamples = 0
-                }
-                if (elapsed < expected * 1.38)
-                    root.stableSamples += 1
+            root.qualityWindowSamples += 1
+            if (elapsed > expected * 4) {
+                // One long pause can be a resize or app switch; repeated long
+                // pauses count as severe pressure without overreacting once.
+                root.overloadSamples = Math.min(3, root.overloadSamples + 2)
+            } else if (elapsed > expected * 1.55) {
+                root.overloadSamples += 1
+            } else {
+                root.overloadSamples = 0
+            }
+            if (elapsed < expected * 1.38)
+                root.stableSamples += 1
 
-                if (root.overloadSamples >= 3) {
-                    if (root.loadPressure < 2) {
-                        root.loadPressure += 1
-                        root.qualityWindowSamples = 0
-                        root.stableSamples = 0
-                        root.recoveryWindows = 0
-                    }
-                    root.overloadSamples = 0
-                } else if (root.qualityWindowSamples >= 48) {
-                    if (root.stableSamples >= 36 && root.loadPressure > 0) {
-                        if (root.loadPressure > 1) {
-                            root.loadPressure -= 1
-                            root.recoveryWindows = 0
-                        } else {
-                            root.recoveryWindows += 1
-                            if (root.recoveryWindows >= 2) {
-                                root.loadPressure = 0
-                                root.recoveryWindows = 0
-                            }
-                        }
-                    } else {
-                        root.recoveryWindows = 0
-                    }
+            if (root.overloadSamples >= 3) {
+                if (root.loadPressure < 2) {
+                    root.loadPressure += 1
                     root.qualityWindowSamples = 0
                     root.stableSamples = 0
+                    root.recoveryWindows = 0
                 }
-
+                root.overloadSamples = 0
+            } else if (root.qualityWindowSamples >= 48) {
+                if (root.stableSamples >= 36 && root.loadPressure > 0) {
+                    if (root.loadPressure > 1) {
+                        root.loadPressure -= 1
+                        root.recoveryWindows = 0
+                    } else {
+                        root.recoveryWindows += 1
+                        if (root.recoveryWindows >= 2) {
+                            root.loadPressure = 0
+                            root.recoveryWindows = 0
+                        }
+                    }
+                } else {
+                    root.recoveryWindows = 0
+                }
+                root.qualityWindowSamples = 0
+                root.stableSamples = 0
             }
-            root.phase = (root.phase + Math.min(elapsed, 100) / 1000
-                * Number(root.setting("speed", 100)) / 100 * (0.50 + 0.50 * root.contextCalm)) % 4096
+
+            root.phase = (root.phase + Math.min(elapsed, 250) / 1000
+                * Number(root.setting("speed", 100)) / 100) % 4096
         }
     }
 
     Connections {
         target: root
-        function onSceneGeometryRevisionChanged() {
-            root.clearRouteGeometryCache()
-            root.requestGpuMaskPaint()
-            if (root.nativeRequested) Qt.callLater(root.refreshNativeScene)
-        }
+        function onSceneGeometryRevisionChanged() { root.requestGpuMaskPaint() }
         function onVisualSettingsChanged() {
             canvasField.requestPaint()
             root.requestGpuMaskPaint()
             root.resetAdaptiveSampler()
-            if (root.nativeRequested) Qt.callLater(root.refreshNativeScene)
-            if (root.setting("adaptive", "auto") === "off") root.loadPressure = 0
         }
         function onEnergyLevelChanged() {
             const increase = root.energyLevel - root.previousEnergyLevel
@@ -2378,13 +1792,10 @@ Item {
         function onSecondaryEnergyColorChanged() { canvasField.requestPaint() }
         function onTertiaryEnergyColorChanged() { canvasField.requestPaint() }
         function onStateColorChanged() { canvasField.requestPaint() }
-        function onThemeNameChanged() { canvasField.requestPaint(); if (root.nativeRequested) Qt.callLater(root.refreshNativeScene) }
+        function onThemeNameChanged() { canvasField.requestPaint() }
         function onPointerStrengthChanged() { canvasField.requestPaint() }
-        function onNativeRequestedChanged() { Qt.callLater(root.refreshNativeScene) }
-        function onLoadPressureChanged() { if (root.nativeRequested) Qt.callLater(root.refreshNativeScene) }
-        function onUseNativeFieldChanged() { if (!root.useNativeField) canvasField.requestPaint() }
         function onPhaseChanged() {
-            if (!root.useReferenceField && !root.useGpuField && !root.useNativeField)
+            if (!root.useGpuField)
                 canvasField.requestPaint()
         }
     }
@@ -2417,14 +1828,7 @@ Item {
             pointerStrength = 0
     }
     onVisibleChanged: resetAdaptiveSampler()
-    onWindowActiveChanged: {
-        resetAdaptiveSampler()
-        if (windowActive) Qt.callLater(root.refreshSceneTargets)
-    }
-    onWorkModeChanged: Qt.callLater(root.refreshSceneTargets)
-    onUseReferenceFieldChanged: if (!useReferenceField) canvasField.requestPaint()
-    onFieldIntensityChanged: if (!useReferenceField && !useGpuField && !useNativeField) canvasField.requestPaint()
-    onRenderScaleChanged: { Qt.callLater(root.refreshSceneTargets); if (nativeRequested) Qt.callLater(root.refreshNativeScene) }
-    onWidthChanged: { resetAdaptiveSampler(); Qt.callLater(root.refreshSceneTargets) }
-    onHeightChanged: { resetAdaptiveSampler(); Qt.callLater(root.refreshSceneTargets) }
+    onWindowActiveChanged: resetAdaptiveSampler()
+    onWidthChanged: resetAdaptiveSampler()
+    onHeightChanged: resetAdaptiveSampler()
 }
