@@ -34,6 +34,11 @@ jobs:
         with:
           node-version: "24.24.0"
           package-manager-cache: false
+      - name: Install headless Qt runtime libraries
+        if: matrix.suite == 'qt'
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 fonts-dejavu-core
       - name: Install checked wheels in a clean environment
         shell: bash
         env:
