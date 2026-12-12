@@ -83,6 +83,7 @@ def client_config_from_settings(settings: Settings) -> ClientConfig:
         token_ttl=1500.0,
         token_skew=float(settings.token_refresh_margin),
         tls_verify=settings.verify_tls,
+        ca_bundle=settings.ca_cert,
         connect_timeout=settings.timeout_connect,
         read_timeout=settings.timeout_stream_idle,
         stream_timeout=settings.timeout_total,
@@ -228,6 +229,7 @@ def _build_sdk_provider(
             model=s.default_model or "GigaChat-2-Pro",
             max_context=max_context,
             verify_ssl=s.verify_tls,
+            ca_bundle=getattr(s, "ca_cert", ""),
             timeout=float(s.timeout_total),
         )
     except Exception as exc:  # noqa: BLE001 - a bad SDK config must not be fatal

@@ -251,6 +251,7 @@ class GigaChatSDKProvider:
         max_context: Optional[int] = None,
         retries: str = "gigaforge",
         verify_ssl: bool = True,
+        ca_bundle: str = "",
         timeout: float = 60.0,
     ) -> None:
         if retries not in {"gigaforge", "sdk"}:
@@ -265,7 +266,8 @@ class GigaChatSDKProvider:
         self._model = model
         self._max_context = max_context
         self._retries = retries
-        self._verify_ssl = verify_ssl
+        self._ca_bundle = ca_bundle
+        self._verify_ssl = bool(ca_bundle) or verify_ssl
         self._timeout = timeout
         self._owns_client = client is None
         #: Owned clients, one per event loop.  ``httpx.AsyncClient`` (which the
@@ -325,6 +327,8 @@ class GigaChatSDKProvider:
         }
         if self._base_url:
             kwargs["base_url"] = self._base_url
+        if self._ca_bundle:
+            kwargs["ca_bundle_file"] = self._ca_bundle
         client = sdk.GigaChatAsyncClient(**kwargs)
         self._clients[loop] = client
         return client

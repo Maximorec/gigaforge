@@ -22,6 +22,15 @@ The runner never installs the project, a browser or missing test dependencies.
   focused native tests listed in `scripts/check_offline.py`, and every
   `scripts/test_*.js` with Node. Use `--suite python` or `--suite js` to
   isolate a failure. No npm install is needed.
+- **Provider protocol:** `python -I scripts/check_offline.py --suite protocol`
+  runs just the offline provider subset, also included by default. Typer
+  invokes the real native runtime for GigaChat `models` and `smoke` with
+  the automatic startup model probe disabled. A synthetic OAuth transport
+  and HTTPX mock check request order, token reuse, one refresh after 401,
+  bounded chat parameters, exit codes and client cleanup. A separate
+  OpenAI-compatible adapter test checks direct bearer auth, structured
+  Cyrillic content, usage and errors. No real credentials, DNS, HTTP server
+  or live TLS handshake are required.
 - **Qt:** run the commands below for offscreen component checks
   (`tests/test_*_qml.py`) and the Jubilee canvas tests. This uses the
   software renderer; it does not exercise the Windows launcher or GPU.

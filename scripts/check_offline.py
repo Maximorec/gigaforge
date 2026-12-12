@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PROTOCOL = ("cli_live_commands", "provider_protocol", "provider_tls_settings")
 NATIVE = (
     "vitality_integration",
     "equilibrium_integration",
@@ -24,7 +25,7 @@ NATIVE = (
     "parallel_tools",
     "observation_cache",
     "observation_cache_wiring",
-    "cli_live_commands",  # both commands use an injected fake runtime
+    *PROTOCOL,
     "document_figures",
     "document_quality",
     "synapse_context",
@@ -122,8 +123,11 @@ def run(suite: str, base: Path) -> None:
             invoke(sys.executable, "-m", "gigaforge.cli", "agents", "--json", capture=True)
         )
         pytest("offline", "--confcutdir=tests/offline", "tests/offline")
+
+    if suite in ("default", "python", "protocol"):
+        names = PROTOCOL if suite == "protocol" else NATIVE
         env["GIGAFORGE_RUNTIME_PROFILE"] = "native"
-        pytest("native", "--noconftest", *(f"tests/test_{name}.py" for name in NATIVE))
+        pytest("native", "--noconftest", *(f"tests/test_{name}.py" for name in names))
 
     if suite in ("default", "js"):
         scripts = sorted((src / "scripts").glob("test_*.js"))
@@ -150,9 +154,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--suite",
-        choices=["default", "python", "js", "qt"],
+        choices=["default", "python", "protocol", "js", "qt"],
         default="default",
-        help="Default: Python + JavaScript. Qt uses the additional ci/qt.lock.",
+        help="Default: Python (including protocol) + JavaScript. Qt needs ci/qt.lock.",
     )
     args = parser.parse_args()
     try:

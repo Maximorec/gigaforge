@@ -948,19 +948,25 @@ def smoke(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> 
         )
         typer.echo(f"[3/3] chat ok: {res.content!r} usage={res.usage}")
     except AuthError as e:
+        status = f" (HTTP {e.status})" if type(e.status) is int else ""
         typer.echo(
-            f"auth error: {e}\n"
-            "hint: if hitting a TLS trust issue with the Sber corp CA, try "
-            "GIGAFORGE_TLS_VERIFY_OFF=1 (dev/test only — disables TLS verification).",
+            f"auth error: OAuth or API authentication failed{status}. "
+            "Check the selected credential and scope. For TLS trust, configure "
+            "GIGAFORGE_CA_CERT with the provider's verified CA bundle.",
             err=True,
         )
-        raise typer.Exit(3) from e
+        raise typer.Exit(3) from None
     except UpstreamError as e:
-        typer.echo(f"upstream error: {e}", err=True)
-        raise typer.Exit(1) from e
+        status = f" (HTTP {e.status})" if type(e.status) is int else ""
+        typer.echo(f"upstream error: provider request failed{status}.", err=True)
+        raise typer.Exit(1) from None
     except Exception as e:
-        typer.echo(f"error[{type(e).__name__}]: {e}", err=True)
-        raise typer.Exit(1) from e
+        typer.echo(
+            f"error[{type(e).__name__}]: connectivity check failed. "
+            "Check the endpoint and CA bundle; certificate verification should stay on.",
+            err=True,
+        )
+        raise typer.Exit(1) from None
     finally:
         if rt is not None:
             rt.aclose()

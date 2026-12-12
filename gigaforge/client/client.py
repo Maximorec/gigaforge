@@ -50,7 +50,7 @@ from .functions import (
 from .metrics import CompositeMetrics, InMemoryMetrics, MetricsSink, NullMetrics
 from .ratelimit import RateLimiter, Reservation
 from .retry import RetryPolicy, parse_retry_after, retry_call
-from .sse import SSEParser
+from .sse import SSEEvent, SSEParser
 from .streaming import StreamAggregator, StreamStats
 from .transport import RequestsTransport, Response, Transport
 from .types import (
@@ -108,6 +108,17 @@ def _headers(token: str, config: ClientConfig, accept_stream: bool) -> Dict[str,
         "User-Agent": config.user_agent,
     }
     return headers
+
+
+def _stream_events(response: Response) -> Iterator[SSEEvent]:
+    parser = SSEParser()
+    if hasattr(response, "iter_bytes"):
+        for chunk in response.iter_bytes():
+            yield from parser.feed_chunk(chunk)
+    else:
+        # Keep support for custom transports implementing the original interface.
+        yield from parser.feed_lines(response.iter_lines())
+    yield from parser.flush()
 
 
 class GigaClient:
@@ -333,7 +344,6 @@ class GigaClient:
         started = self._clock()
         response, reservation, attempts, energy_stack, receipt = self._send_stream_with_retry(plan)
 
-        parser = SSEParser()
         aggregator = StreamAggregator(
             model=plan.model,
             estimate_ratio=self.config.estimate_chars_per_token,
@@ -343,21 +353,14 @@ class GigaClient:
         )
 
         try:
-            for event in parser.feed_lines(response.iter_lines()):
+            for event in _stream_events(response):
                 if receipt is not None and self._energy is not None:
                     raw = event.json()
                     if isinstance(raw, Mapping):
                         receipt.observe(raw.get("usage"))
                 delta = aggregator.accept(event)
-                if delta is not None:
-                    yield delta
-            # EOF: the stream may simply stop, with or without [DONE].
-            for event in parser.flush():
-                if receipt is not None and self._energy is not None:
-                    raw = event.json()
-                    if isinstance(raw, Mapping):
-                        receipt.observe(raw.get("usage"))
-                delta = aggregator.accept(event)
+                if event.is_done:
+                    break
                 if delta is not None:
                     yield delta
         finally:

@@ -1881,9 +1881,10 @@ ApplicationWindow {
                     objectName: "modelSelectorButton"
                     Layout.preferredHeight: 28
                     Layout.preferredWidth: Math.min(164, Math.max(108, modelNameLabel.implicitWidth + 28))
-                    Accessible.name: window.tr("Выбрать рабочую модель", "Choose the working model")
+                    Accessible.name: window.tr("Выбрать рабочую модель", "Choose the working model") + " · " + bridge.modelName
+                    Accessible.description: catalogFeedback.text
                     ToolTip.visible: hovered
-                    ToolTip.text: window.tr("Рабочая модель", "Working model")
+                    ToolTip.text: catalogFeedback.text
                     onClicked: modelPickerPopup.open()
                     background: Rectangle {
                         radius: themeTokens.radiusControl
@@ -1897,6 +1898,7 @@ ApplicationWindow {
                         spacing: 5
                         Text {
                             id: modelNameLabel
+                            textFormat: Text.PlainText
                             text: bridge.modelName
                             color: themeTokens.graphite
                             font.family: themeTokens.mono
@@ -3465,15 +3467,23 @@ ApplicationWindow {
             return Math.max(12, Math.min(window.width - width - 12, point.x))
         }
         y: modelSelectorButton.mapToItem(window.contentItem, 0, modelSelectorButton.height).y + 6
-        width: 276
-        height: Math.min(window.height - 70, Math.max(
-            184,
-            (window.modelPickerExpanded ? bridge.modelChoices.length : window.modelPickerPrimaryChoices.length)
-                * 38 + 150
-        ))
-        padding: 10
+        property bool openingConnection: false
+        width: Math.min(window.width - 24, Math.max(328, 310 * window.textScale))
+        height: Math.min(window.height - y - 12,
+            catalogFeedback.implicitHeight + 78 + window.modelPickerChoices.length * 38
+            + (expandModels.visible ? 38 : 0) + (refreshModelsButton.visible ? 38 : 0))
+        padding: 12
+        focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        onClosed: window.modelPickerExpanded = false
+        onOpened: catalogFeedback.forceActiveFocus(Qt.PopupFocusReason)
+        onClosed: {
+            window.modelPickerExpanded = false
+            if (openingConnection) {
+                openingConnection = false
+                window.navigateTo("settings", false)
+                Qt.callLater(settingsPage.focusConnection)
+            }
+        }
         background: Rectangle {
             radius: themeTokens.radius
             color: themeTokens.light ? "#FCFFFFFF"
@@ -3487,54 +3497,52 @@ ApplicationWindow {
                 text: window.tr("РАБОЧАЯ МОДЕЛЬ", "WORKING MODEL")
                 color: themeTokens.ink3
                 font.family: themeTokens.mono
-                font.pixelSize: Math.round(8.5 * window.textScale)
+                font.pixelSize: Math.round(10 * window.textScale)
                 font.letterSpacing: 1.1
             }
             Text {
+                textFormat: Text.PlainText
                 text: window.tr("Выбрана · ", "Selected · ") + bridge.modelName
                 color: themeTokens.ink4
                 font.family: themeTokens.mono
-                font.pixelSize: Math.round(9 * window.textScale)
+                font.pixelSize: Math.round(11 * window.textScale)
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            Text {
-                objectName: "modelCatalogStatus"
-                text: {
-                    if (bridge.modelCatalogBusy)
-                        return window.tr("Загрузка моделей из API…", "Loading models from API…")
-                    let status = bridge.modelCatalogSource === "live"
-                        ? window.tr("API · ", "API · ") + bridge.modelChoices.length
-                            + window.tr(" моделей", " models")
-                        : bridge.modelCatalogSource === "cache"
-                            ? window.tr("Кэш API · ", "API cache · ") + bridge.modelChoices.length
-                                + window.tr(" моделей", " models")
-                            : window.tr("Модели из настроек", "Configured models")
-                    if (bridge.modelCatalogError)
-                        status += " · " + bridge.modelCatalogError
-                    return status
-                }
-                color: bridge.modelCatalogError ? themeTokens.warn : themeTokens.ink3
-                font.family: themeTokens.text
-                font.pixelSize: Math.round(8.5 * window.textScale)
+            ModelCatalogFeedback {
+                id: catalogFeedback
                 Layout.fillWidth: true
-                Layout.maximumHeight: 34
-                maximumLineCount: 2
-                wrapMode: Text.WordWrap
-                elide: Text.ElideRight
+                Layout.minimumHeight: implicitHeight
+                tokens: themeTokens
+                language: window.lang
+                textScale: window.textScale
+                connected: bridge.connected
+                offline: bridge.connectionStatus === "Offline preview"
+                refreshing: bridge.modelCatalogBusy
+                saving: bridge.credentialBusy
+                source: bridge.modelCatalogSource
+                problem: bridge.modelCatalogError
+                onSettingsRequested: {
+                    modelPickerPopup.openingConnection = true
+                    modelPickerPopup.close()
+                }
             }
             ScrollView {
+                id: modelList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 ColumnLayout {
-                    width: parent.availableWidth
+                    width: modelList.availableWidth
                     spacing: 3
                     Repeater {
                         model: window.modelPickerChoices
                         delegate: Button {
+                            id: choice
                             required property string modelData
                             objectName: "modelChoice_" + modelData
+                            Accessible.name: modelData
+                            Accessible.description: bridge.modelName === modelData ? window.tr("Выбрана", "Selected") : ""
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             onClicked: {
@@ -3545,7 +3553,9 @@ ApplicationWindow {
                                 radius: 8
                                 color: bridge.modelName === modelData ? themeTokens.primaryTint
                                     : parent.hovered ? themeTokens.surface2 : "transparent"
-                                border.color: bridge.modelName === modelData ? themeTokens.lineStrong : "transparent"
+                                border.width: choice.visualFocus ? 2 : 1
+                                border.color: choice.visualFocus ? themeTokens.primaryInk
+                                    : bridge.modelName === modelData ? themeTokens.lineStrong : "transparent"
                             }
                             contentItem: RowLayout {
                                 anchors.fill: parent
@@ -3553,16 +3563,17 @@ ApplicationWindow {
                                 anchors.rightMargin: 9
                                 spacing: 7
                                 Text {
+                                    textFormat: Text.PlainText
                                     text: modelData
                                     color: themeTokens.ink2
                                     font.family: themeTokens.mono
-                                    font.pixelSize: Math.round(9.5 * window.textScale)
+                                    font.pixelSize: Math.round(11 * window.textScale)
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
                                 Text {
                                     text: bridge.modelName === modelData ? "✓" : ""
-                                    color: themeTokens.primaryDeep
+                                    color: themeTokens.primaryInk
                                     font.pixelSize: Math.round(11 * window.textScale)
                                     font.bold: true
                                 }
@@ -3572,6 +3583,7 @@ ApplicationWindow {
                 }
             }
             Button {
+                id: expandModels
                 objectName: "expandModelCatalogButton"
                 visible: window.modelPickerAdditionalChoices.length > 0
                 Layout.fillWidth: true
@@ -3584,20 +3596,23 @@ ApplicationWindow {
                 background: Rectangle {
                     radius: themeTokens.radiusControl
                     color: parent.hovered ? themeTokens.surface3 : "transparent"
-                    border.color: themeTokens.line
+                    border.width: parent.visualFocus ? 2 : 1
+                    border.color: parent.visualFocus ? themeTokens.primaryInk : themeTokens.line
                 }
                 contentItem: Text {
                     text: parent.text
-                    color: themeTokens.primaryDeep
+                    color: themeTokens.primaryInk
                     font.family: themeTokens.text
-                    font.pixelSize: Math.round(9 * window.textScale)
+                    font.pixelSize: Math.round(11 * window.textScale)
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
             }
             Button {
+                id: refreshModelsButton
                 objectName: "refreshModelCatalogButton"
+                visible: catalogFeedback.issue !== "offline" && catalogFeedback.issue !== "connection"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 text: bridge.credentialBusy
@@ -3605,18 +3620,19 @@ ApplicationWindow {
                     : bridge.modelCatalogBusy
                     ? window.tr("Обновление…", "Refreshing…")
                     : window.tr("Обновить список моделей", "Refresh model list")
-                enabled: !bridge.modelCatalogBusy && !bridge.credentialBusy
+                enabled: catalogFeedback.canRefresh
                 onClicked: bridge.refreshModels()
                 background: Rectangle {
                     radius: themeTokens.radiusControl
                     color: parent.enabled ? themeTokens.surface2 : themeTokens.surface
-                    border.color: themeTokens.line
+                    border.width: parent.visualFocus ? 2 : 1
+                    border.color: parent.visualFocus ? themeTokens.primaryInk : themeTokens.line
                 }
                 contentItem: Text {
                     text: parent.text
                     color: themeTokens.ink2
                     font.family: themeTokens.text
-                    font.pixelSize: Math.round(9 * window.textScale)
+                    font.pixelSize: Math.round(11 * window.textScale)
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
