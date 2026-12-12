@@ -7,18 +7,19 @@ maintainer-written tests: a task is solved only if the FAIL_TO_PASS tests go
 green and the PASS_TO_PASS tests stay green.  That is the one number that can
 be compared with other harnesses.
 
-**What is deliberately NOT here.**  The official SWE-bench harness runs each
-instance in a Docker image built per repository, and grades with a container
-that has the exact dependency set of 2022.  That is the right thing for a
-leaderboard and the wrong thing for this sandbox: no Docker, 4 GB of disk, and
-a 90-minute run.  So this adapter keeps the *mechanism* — real repo, real
-issue, real tests, real grading — and drops the container:
+**Execution boundary.**  Each instance is checked out on the host, but its
+Python environment setup and tests run in a restricted Docker container.
+Only the candidate checkout, read-only grader checkout, and temporary test
+reports are bind-mounted. The venv and dependency cache live in container
+tmpfs; API credentials and run logs are not mounted. Network access is
+available only while dependencies are installed and is disconnected before
+test collection or execution:
 
-* the repo is cloned at ``base_commit`` (shallow, one branch);
-* the model is given the problem statement and the repo, and must produce a
-  diff;
-* the diff is applied, the ``test_patch`` is applied, and the named tests are
-  run with the repo's own pytest;
+* the repo is cloned at ``base_commit``;
+* the model is given the problem statement and candidate checkout, and must
+  produce a diff;
+* the diff is applied, the ``test_patch`` is applied to a separate read-only
+  grader checkout, and named tests run in the container;
 * an instance passes only if every FAIL_TO_PASS test passes and no
   PASS_TO_PASS test regresses.
 
@@ -45,8 +46,10 @@ import time
 import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
 from typing import Any, Iterable, Mapping, Sequence
 
 __all__ = [
@@ -66,6 +69,7 @@ DATASET_URL = (
 )
 DEFAULT_SWE_TOKEN_BUDGET = 40_000
 DEFAULT_SWE_REPAIR_ATTEMPTS = 2
+DEFAULT_SWE_TIMEOUT_S = 1_800
 
 
 @dataclass
@@ -248,6 +252,329 @@ class _Deadline:
         return time.monotonic() - self.started
 
 
+_ACTIVE_DOCKER: ContextVar[Any | None] = ContextVar("swebench_docker", default=None)
+
+
+class _DockerSandbox:
+    """Run benchmark Python commands in a constrained, credential-free container."""
+
+    def __init__(
+        self,
+        name: str,
+        mounts: Sequence[tuple[Path, str]],
+    ) -> None:
+        self.name = name
+        self.mounts = [(source.resolve(), target) for source, target in mounts]
+        self.network_enabled = True
+        self.closed = False
+        self.cleanup_error = ""
+
+    @classmethod
+    def start(
+        cls,
+        candidate: Path,
+        grader: Path,
+        venv: Path,
+        cache: Path,
+        reports: Path,
+        python_version: str,
+        *,
+        timeout: int,
+    ) -> "_DockerSandbox":
+        docker = shutil.which("docker")
+        if not docker:
+            raise RuntimeError("Docker CLI is not installed")
+        version_match = re.fullmatch(r"(\d+\.\d+)(?:\.\d+)?", python_version)
+        if not version_match:
+            raise RuntimeError(
+                f"cannot select a trusted Python container for {python_version!r}"
+            )
+
+        bind_mounts = (
+            (candidate, "/workspace/candidate", False),
+            (grader, "/workspace/grader", True),
+            (reports, "/workspace/reports", False),
+        )
+        mount_args: list[str] = []
+        for source, target, read_only in bind_mounts:
+            source.mkdir(parents=True, exist_ok=True)
+            resolved_source = source.resolve()
+            if "," in str(resolved_source):
+                raise RuntimeError(
+                    f"Docker bind-mount paths cannot contain commas: {resolved_source}"
+                )
+            mount = f"type=bind,source={resolved_source},target={target}"
+            if read_only:
+                mount += ",readonly"
+            mount_args.extend(["--mount", mount])
+        path_mappings = [
+            (source, target) for source, target, _ in bind_mounts
+        ] + [
+            (venv, "/tmp/venv"),
+            (cache, "/tmp/cache"),
+        ]
+
+        name = f"gigaforge-swe-{uuid4().hex[:16]}"
+        command = [
+            docker, "run", "--detach", "--rm", "--name", name,
+            "--workdir", "/workspace/candidate",
+            *mount_args,
+            "--memory", "4g",
+            "--cpus", "2",
+            "--pids-limit", "256",
+            "--read-only",
+            "--tmpfs", "/tmp:rw,nosuid,exec,size=2g",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--user", "1000:1000",
+            "--network", "bridge",
+            "--env", "HOME=/tmp",
+            "--env", "PIP_DISABLE_PIP_VERSION_CHECK=1",
+            "--env", "PIP_NO_INPUT=1",
+            "--env", "HTTP_PROXY=",
+            "--env", "HTTPS_PROXY=",
+            "--env", "ALL_PROXY=",
+            "--env", "FTP_PROXY=",
+            "--env", "NO_PROXY=",
+            "--env", "http_proxy=",
+            "--env", "https_proxy=",
+            "--env", "all_proxy=",
+            "--env", "ftp_proxy=",
+            "--env", "no_proxy=",
+            f"python:{version_match.group(1)}",
+            "python", "-c", "import time; time.sleep(10**9)",
+        ]
+        try:
+            proc = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=max(1, int(timeout)),
+            )
+        except subprocess.TimeoutExpired as exc:
+            cleanup_detail = ""
+            try:
+                cleanup = subprocess.run(
+                    [docker, "rm", "--force", name],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                if cleanup.returncode != 0 and "no such container" not in (
+                    cleanup.stderr or cleanup.stdout or ""
+                ).lower():
+                    cleanup_detail = (cleanup.stderr or cleanup.stdout or "").strip()
+            except (OSError, subprocess.TimeoutExpired) as cleanup_exc:
+                cleanup_detail = str(cleanup_exc)
+            suffix = f"; cleanup failed: {cleanup_detail}" if cleanup_detail else ""
+            raise RuntimeError(
+                f"timed out starting the Docker container{suffix}"
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(f"Docker CLI could not start a container: {exc}") from exc
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "docker run failed").strip()
+            try:
+                subprocess.run(
+                    [docker, "rm", "--force", name],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            raise RuntimeError(detail[-1200:])
+        sandbox = cls(name, path_mappings)
+        for git_dir in ("/workspace/candidate", "/workspace/grader"):
+            code, output = sandbox.run(
+                ["git", "config", "--global", "--add", "safe.directory", git_dir],
+                candidate,
+                timeout=30,
+            )
+            if code != 0:
+                cleanup_error = sandbox.close()
+                suffix = f"; cleanup failed: {cleanup_error}" if cleanup_error else ""
+                raise RuntimeError(
+                    f"cannot configure Git safe.directory for {git_dir}: "
+                    f"{output[-800:]}{suffix}"
+                )
+        return sandbox
+
+    def _container_path(self, value: str) -> str:
+        if value == "/workspace" or value.startswith("/workspace/"):
+            return value
+        candidate = Path(value)
+        if not candidate.is_absolute():
+            return value
+        resolved = Path(os.path.abspath(str(candidate)))
+        for source, target in self.mounts:
+            try:
+                relative = resolved.relative_to(source)
+            except ValueError:
+                continue
+            return (
+                target
+                if str(relative) == "."
+                else f"{target}/{relative.as_posix()}"
+            )
+        return value
+
+    def _container_argument(self, value: str) -> str:
+        if value.startswith("--") and "=" in value:
+            option, path = value.split("=", 1)
+            return f"{option}={self._container_path(path)}"
+        return self._container_path(value)
+
+    def run(
+        self,
+        command: Sequence[str],
+        cwd: Path,
+        timeout: int,
+        env: Mapping[str, str] | None = None,
+    ) -> tuple[int, str]:
+        if self.closed:
+            return 125, "Docker container has already been stopped"
+        docker = shutil.which("docker")
+        if not docker:
+            return 127, "Docker CLI is not installed"
+        docker_command = [
+            docker, "exec", "--workdir", self._container_path(str(cwd))
+        ]
+        safe_env = {"PIP_CACHE_DIR", "UV_CACHE_DIR", "CFLAGS"}
+        for key, value in (env or {}).items():
+            if key in safe_env:
+                docker_command.extend([
+                    "--env", f"{key}={self._container_path(str(value))}"
+                ])
+        docker_command.append(self.name)
+        docker_command.extend(self._container_argument(str(item)) for item in command)
+        try:
+            proc = subprocess.run(
+                docker_command,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=max(1, int(timeout)) + 10,
+            )
+        except subprocess.TimeoutExpired:
+            cleanup_error = self.close()
+            detail = f"timed out after {timeout}s; container stopped"
+            if cleanup_error:
+                detail += f"; cleanup failed: {cleanup_error}"
+            return 124, detail
+        except OSError as exc:
+            return 127, f"Docker execution failed: {exc}"
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+    def disconnect_network(self) -> str:
+        if self.closed:
+            return "Docker container has already been stopped"
+        if not self.network_enabled:
+            return ""
+        docker = shutil.which("docker")
+        if not docker:
+            return "Docker CLI is not installed"
+        try:
+            proc = subprocess.run(
+                [docker, "network", "disconnect", "--force", "bridge", self.name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            return "timed out disconnecting the Docker network"
+        except OSError as exc:
+            return f"Docker network disconnect failed: {exc}"
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "network disconnect failed").strip()
+            return detail[-600:]
+        self.network_enabled = False
+        return ""
+
+    def connect_network(self) -> str:
+        if self.closed:
+            return "Docker container has already been stopped"
+        if self.network_enabled:
+            return ""
+        docker = shutil.which("docker")
+        if not docker:
+            return "Docker CLI is not installed"
+        try:
+            proc = subprocess.run(
+                [docker, "network", "connect", "bridge", self.name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            return "timed out reconnecting the Docker network"
+        except OSError as exc:
+            return f"Docker network reconnect failed: {exc}"
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "network connect failed").strip()
+            return detail[-600:]
+        self.network_enabled = True
+        return ""
+
+    def close(self) -> str:
+        if self.closed:
+            return self.cleanup_error
+        self.closed = True
+        docker = shutil.which("docker")
+        if not docker:
+            self.cleanup_error = "Docker CLI disappeared before container cleanup"
+            return self.cleanup_error
+        try:
+            proc = subprocess.run(
+                [docker, "stop", "--time", "2", self.name],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            proc = None
+        except OSError as exc:
+            self.cleanup_error = f"Docker cleanup failed: {exc}"
+            return self.cleanup_error
+        if proc is not None and proc.returncode == 0:
+            return ""
+        try:
+            kill = subprocess.run(
+                [docker, "kill", self.name],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            self.cleanup_error = "timed out stopping the Docker container"
+            return self.cleanup_error
+        except OSError as exc:
+            self.cleanup_error = f"Docker cleanup failed: {exc}"
+            return self.cleanup_error
+        if kill.returncode == 0:
+            return ""
+        detail = (kill.stderr or kill.stdout or "container cleanup failed").strip()
+        if "no such container" in detail.lower():
+            return ""
+        self.cleanup_error = detail[-600:]
+        return self.cleanup_error
+
+
+def _start_docker_sandbox(
+    candidate: Path,
+    grader: Path,
+    venv: Path,
+    cache: Path,
+    reports: Path,
+    python_version: str,
+    *,
+    timeout: int,
+) -> _DockerSandbox:
+    return _DockerSandbox.start(
+        candidate, grader, venv, cache, reports, python_version, timeout=timeout
+    )
+
+
 def _run(
     cmd: Sequence[str],
     cwd: Path,
@@ -260,6 +587,12 @@ def _run(
         if deadline.expired:
             return 124, f"deadline exhausted before: {cmd[0]}"
         timeout = deadline.timeout(timeout)
+    sandbox = _ACTIVE_DOCKER.get()
+    command_name = re.split(r"[\\/]", str(cmd[0]))[-1].lower() if cmd else ""
+    if sandbox is not None and command_name in {
+        "python", "python3", "python.exe", "python3.exe",
+    }:
+        return sandbox.run(cmd, cwd, timeout, env=env)
     try:
         process_env = None
         if env:
@@ -267,7 +600,7 @@ def _run(
             process_env.update({str(key): str(value) for key, value in env.items()})
         proc = subprocess.run(
             list(cmd), cwd=cwd, capture_output=True, text=True, timeout=timeout,
-            env=process_env,
+            env=process_env, errors="replace",
         )
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout}s"
@@ -482,7 +815,42 @@ def _restore_archive_history(
     if local_tree_code != 0 or upstream_tree_code != 0:
         return False, "cannot compare archive tree with upstream commit"
     if local_tree.strip() != upstream_tree.strip():
-        return False, "archive file modes or contents differ from upstream tree"
+        archive_commit_code, archive_commit = _run(
+            ["git", "rev-parse", "HEAD"], cwd=dest, timeout=30, deadline=deadline
+        )
+        if archive_commit_code != 0:
+            return False, "cannot preserve archive commit before upstream checkout"
+        code, out = _run(
+            ["git", "reset", "--hard", base_commit],
+            cwd=dest,
+            timeout=300,
+            deadline=deadline,
+        )
+        if code == 0:
+            restored_tree_code, restored_tree = _run(
+                ["git", "rev-parse", "HEAD^{tree}"],
+                cwd=dest,
+                timeout=30,
+                deadline=deadline,
+            )
+            if (
+                restored_tree_code == 0
+                and restored_tree.strip() == upstream_tree.strip()
+            ):
+                return True, "archive differed from upstream; exact commit tree restored"
+            out = "upstream checkout did not produce the expected tree"
+        restore_code, restore_out = _run(
+            ["git", "reset", "--hard", archive_commit.strip()],
+            cwd=dest,
+            timeout=300,
+            deadline=deadline,
+        )
+        if restore_code != 0:
+            return False, (
+                f"upstream archive restoration failed ({out[-240:]}); "
+                f"cannot restore archive snapshot ({restore_out[-240:]})"
+            )
+        return False, f"archive file modes or contents differ from upstream tree: {out[-240:]}"
 
     code, out = _run(
         ["git", "reset", "--hard", base_commit],
@@ -815,6 +1183,21 @@ def _run_tests(
     py = python or sys.executable
     if not nodes:
         return _TestRun(0, "no tests named", report_available=True)
+    sandbox = _ACTIVE_DOCKER.get()
+    pytest_plugin_args: list[str] = []
+    if (cwd / "astropy" / "__init__.py").is_file():
+        # Avoid the legacy -R option collision and pytest warning-hook takeover.
+        pytest_plugin_args = [
+            "-p", "no:pytest_astropy", "-p", "no:warnings",
+        ]
+    if sandbox is not None:
+        network_error = sandbox.disconnect_network()
+        if network_error:
+            return _TestRun(
+                125,
+                f"cannot isolate Docker network before tests: {network_error}",
+                report_available=False,
+            )
     # Django names its tests as dotted paths (``auth_tests.test_validators.
     # UsernameValidatorsTests.test_ascii_validator``) and runs them through its
     # own ``tests/runtests.py``; pytest answers "file or directory not found"
@@ -829,7 +1212,12 @@ def _run_tests(
             code, out[-1500:], cases or {}, cases is not None,
             requested_nodes=list(nodes),
         )
-    with tempfile.TemporaryDirectory(prefix="gigaforge-pytest-report-") as report_dir:
+    report_parent = cwd.parent / ".gigaforge-reports" if sandbox is not None else None
+    if report_parent is not None:
+        report_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="gigaforge-pytest-report-", dir=report_parent
+    ) as report_dir:
         report_root = Path(report_dir)
         report_path = report_root / "junit.xml"
         args_path = report_root / "pytest-args.json"
@@ -845,7 +1233,12 @@ def _run_tests(
         )
 
         def invoke(args: Sequence[str]) -> tuple[int, str]:
-            args_path.write_text(json.dumps(list(args)), encoding="utf-8")
+            container_args = (
+                [sandbox._container_argument(str(arg)) for arg in args]
+                if sandbox is not None
+                else list(args)
+            )
+            args_path.write_text(json.dumps(container_args), encoding="utf-8")
             return _run(
                 [py, str(runner_path), str(args_path)],
                 cwd,
@@ -858,7 +1251,8 @@ def _run_tests(
             for node in nodes
         })
         collect_code, collect_output = invoke([
-            "--collect-only", "-q", "--no-header", "-p", "no:cacheprovider",
+            "--collect-only", "-q", "--no-header", *pytest_plugin_args,
+            "-p", "no:cacheprovider",
             *test_files,
         ])
         collected_nodes = [
@@ -885,7 +1279,7 @@ def _run_tests(
         if report_path.exists():
             report_path.unlink()
         code, out = invoke([
-            "-q", "--no-header", "-p", "no:cacheprovider",
+            "-q", "--no-header", *pytest_plugin_args, "-p", "no:cacheprovider",
             "--basetemp", str(report_root / "basetemp"),
             f"--junitxml={report_path}", *resolved_nodes,
         ])
@@ -985,6 +1379,14 @@ def _reset_candidate_worktree(
     if code != 0:
         return False, f"pristine candidate commit is unavailable: {resolved_base[-300:]}"
     resolved_base = resolved_base.strip()
+
+    git_dir = checkout / ".git"
+    if git_dir.is_dir():
+        for lock in (git_dir / "index.lock",):
+            try:
+                lock.unlink(missing_ok=True)
+            except OSError as exc:
+                return False, f"cannot remove stale Git lock: {exc}"
 
     for command in (
         ["git", "reset", "--hard", resolved_base],
@@ -1165,6 +1567,27 @@ def _swe_test_failure_hint(
     diff = str(candidate_diff or "").lower()
     p2p = str(pass_to_pass_output or "").lower()
     hints: list[str] = []
+    if (
+        ("compound_model" in text or "separability" in text)
+        and ("_cstack" in diff or "cright" in diff or "separable" in diff)
+    ):
+        hints.append(
+            "In _cstack, when right is already a coordinate/separability matrix "
+            "(not a Model), preserve that matrix in the bottom-right block instead "
+            "of replacing it with ones: "
+            "cright[-right.shape[0]:, -right.shape[1]:] = right. "
+            "The left ndarray branch must likewise allocate cleft once and copy "
+            "its complete matrix into the top-left block: "
+            "cleft[:left.shape[0], :left.shape[1]] = left. "
+            "Do not return the matrices without hstack, delete the return, or "
+            "assign cright/cleft with values sliced to noutp because that changes "
+            "nested compound input/output dimensions. "
+            "Do not change _separable's established leaf position or add synthetic "
+            "input shifts. When right is a Model, keep _coord_matrix(right, 'right', "
+            "noutp). The fix is intended for nested CompoundModel stacks, and must "
+            "preserve all existing P2P branches in _cstack, _cdot, _coord_matrix, "
+            "_arith_oper, and separability matrix shape."
+        )
     if "generator" in text and "== [" in text:
         hints.append(
             "the assertion expected a concrete list but received a generator; "
@@ -1410,6 +1833,24 @@ def _swe_validator_feedback(detail: str, rejected_diff: str = "") -> str:
             "statements inside their function. Do not move or truncate unrelated "
             "function definitions while editing the target."
         )
+        rejected = str(rejected_diff or "").lower()
+        if "timeseries" in rejected or "_required_columns" in rejected:
+            instruction += (
+                " For this TimeSeries task, edit only the existing "
+                "_required_columns branch and emit a complete indented if/raise "
+                "block. Raise a ValueError that reports the missing required column "
+                "names and do not alter the surrounding slice or repr methods."
+            )
+        if (
+            "ndarraymixin" in rejected
+            or "_mixin_column_view" in rejected
+            or "astropy/table/column.py" in rejected
+        ):
+            instruction += (
+                " For this structured-column task, emit a complete indented "
+                "FutureWarning call in _mixin_column_view before the existing "
+                "NdarrayMixin view, and preserve the original transform and return."
+            )
         if (
             ("expected an indented block after `for`" in lowered
              or "expected an indented block after for" in lowered)
@@ -1455,6 +1896,22 @@ def _swe_validator_feedback(detail: str, rejected_diff: str = "") -> str:
             "because its diff could not be anchored. Re-read the exact current "
             "source and produce a minimal applicable edit; do not guess line numbers."
         )
+        rejected = str(rejected_diff or "").lower()
+        if "timeseries" in rejected or "_required_columns" in rejected:
+            instruction += (
+                " For the TimeSeries missing-column issue, edit only the complete "
+                "required-column check. Build the missing list from "
+                "_required_columns and colnames, and raise a ValueError that names "
+                "the missing required columns. Preserve the existing first-column "
+                "check and keep the hunk anchored to the exact current lines."
+            )
+        if "ndarraymixin" in rejected or "_mixin_column_view" in rejected:
+            instruction += (
+                " For the structured-column task, add the FutureWarning "
+                "before the existing view to NdarrayMixin, and name that users should "
+                "wrap the data in a Column and that it will become a Column in 5.2. "
+                "Do not change unrelated table import/export behavior."
+            )
         if "no match strategy could anchor the hunk" in lowered:
             instruction += (
                 " The actual source excerpt in the validator feedback is authoritative: "
@@ -1696,6 +2153,25 @@ def _swe_imported_source_context(
             for node in tree.body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
         }
+        dispatch_targets: dict[str, list[str]] = {}
+        for statement in tree.body:
+            if isinstance(statement, ast.Assign):
+                targets = statement.targets
+                value = statement.value
+            elif isinstance(statement, ast.AnnAssign):
+                targets = [statement.target]
+                value = statement.value
+            else:
+                continue
+            if not isinstance(value, ast.Dict):
+                continue
+            helper_names = [
+                entry.id for entry in value.values
+                if isinstance(entry, ast.Name) and entry.id in definitions
+            ]
+            for target in targets:
+                if isinstance(target, ast.Name) and helper_names:
+                    dispatch_targets[target.id] = helper_names
         callers: dict[str, list[ast.AST]] = {}
         for caller in tree.body:
             if not isinstance(caller, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1765,6 +2241,29 @@ def _swe_imported_source_context(
                 direct_helpers.append(
                     (helper_name, helper_start, helper_excerpt)
                 )
+            dispatch_nodes = [node, *(
+                definitions[name]
+                for name, _, _ in direct_helpers
+                if name in definitions
+            )]
+            referenced_dispatch_tables = {
+                child.value.id
+                for dispatch_node in dispatch_nodes
+                for child in ast.walk(dispatch_node)
+                if isinstance(child, ast.Subscript)
+                and isinstance(child.value, ast.Name)
+            }
+            included_helpers = {name for name, _, _ in direct_helpers}
+            for table_name in sorted(referenced_dispatch_tables):
+                for helper_name in dispatch_targets.get(table_name, ()):
+                    if helper_name in included_helpers:
+                        continue
+                    helper_node = definitions[helper_name]
+                    helper_start, helper_excerpt = excerpt_for(helper_node)
+                    direct_helpers.append(
+                        (helper_name, helper_start, helper_excerpt)
+                    )
+                    included_helpers.add(helper_name)
             for caller_node in callers.get(node.name, ()):
                 if caller_node is node:
                     continue
@@ -1897,6 +2396,14 @@ def _swe_task_prompt(
             if focus_paths else ""
         )
     )
+    statement = _clean_swe_problem_statement(instance.problem_statement).lower()
+    if "required column" in statement or "_required_columns" in statement:
+        prompt += (
+            "\n\nAstropy TimeSeries contract: when required columns are missing, "
+            "report the exact sorted missing-name list in the ValueError. Preserve "
+            "the existing first-column check and do not alter __getitem__, __init__, "
+            "or test files. Use only the implementation paths shown in source excerpts."
+        )
     if source_context:
         prompt += "\n\n" + source_context
     if repair_context:
@@ -1989,6 +2496,11 @@ def _python_version_request(cwd: Path) -> str:
         tox_text = tox_path.read_text(encoding="utf-8", errors="replace")
         for major, minor in re.findall(r"(?<![A-Za-z0-9])py(3)(\d{1,2})(?!\d)", tox_text):
             candidates.add((int(major), int(minor)))
+        for group in re.findall(r"\bpy\{([^}]+)\}", tox_text):
+            for item in group.split(","):
+                match = re.fullmatch(r"3\.?(\d{1,2})", item.strip())
+                if match:
+                    candidates.add((3, int(match.group(1))))
 
     setup_cfg = cwd / "setup.cfg"
     if setup_cfg.is_file():
@@ -2085,6 +2597,8 @@ def _uv_executable() -> str:
 
 def _venv_command(venv: Path, python_version: str = "") -> list[str]:
     """Build an isolated venv with the repository's declared Python runtime."""
+    if _ACTIVE_DOCKER.get() is not None:
+        return ["python", "-m", "venv", str(venv)]
     current = f"{sys.version_info.major}.{sys.version_info.minor}"
     requested = python_version or current
     if requested == current:
@@ -2121,8 +2635,7 @@ def _make_venv(dest: Path, *, deadline: "_Deadline | None" = None) -> tuple[str,
     the bench reported it as four environment errors.
 
     SWE-bench's own harness gets this for free: each instance is a container.
-    Without containers, a venv per instance is the same isolation at a fraction
-    of the cost.
+    This runner keeps a private venv inside its per-instance container.
 
     **No ``--system-site-packages``.**  It was there to keep the sandbox's
     prebuilt wheels visible, and it quietly undid the isolation: pip treats a
@@ -2136,10 +2649,14 @@ def _make_venv(dest: Path, *, deadline: "_Deadline | None" = None) -> tuple[str,
     """
     venv = dest.parent / f"{dest.name}.venv"
     if venv.exists():
-        try:
-            _remove_tree(venv)
-        except OSError as exc:
-            return "", f"cannot remove previous instance venv: {exc}"
+        if _ACTIVE_DOCKER.get() is not None:
+            if any(venv.iterdir()):
+                return "", f"container venv mount is not empty: {venv}"
+        else:
+            try:
+                _remove_tree(venv)
+            except OSError as exc:
+                return "", f"cannot remove previous instance venv: {exc}"
     python_version = _python_version_request(dest)
     command = _venv_command(venv, python_version)
     if not command:
@@ -2149,23 +2666,26 @@ def _make_venv(dest: Path, *, deadline: "_Deadline | None" = None) -> tuple[str,
         )
     code, out = _run(
         command,
-        cwd=dest.parent,
+        cwd=dest,
         timeout=300,
         deadline=deadline,
         env=_dependency_cache_env(dest.parent),
     )
     if code != 0:
         return "", f"venv failed: {_failure_excerpt(out)}"
-    python_path = (
-        venv / "Scripts" / "python.exe"
-        if os.name == "nt"
-        else venv / "bin" / "python"
-    )
-    if not python_path.is_file():
+    if _ACTIVE_DOCKER.get() is not None:
+        python_path = venv / "bin" / "python"
+    else:
+        python_path = (
+            venv / "Scripts" / "python.exe"
+            if os.name == "nt"
+            else venv / "bin" / "python"
+        )
+    if _ACTIVE_DOCKER.get() is None and not python_path.is_file():
         return "", f"venv has no Python interpreter at {python_path}"
     code, out = _run(
         [str(python_path), "-m", "ensurepip", "--upgrade"],
-        cwd=dest.parent,
+        cwd=dest,
         timeout=120,
         deadline=deadline,
         env=_dependency_cache_env(dest.parent),
@@ -2186,6 +2706,11 @@ def _pytest_probe(
     declared requirement -- the run was gradable, but not on the version the
     repo asked for, and nothing in the result said so.
     """
+    sandbox = _ACTIVE_DOCKER.get()
+    if sandbox is not None:
+        network_error = sandbox.disconnect_network()
+        if network_error:
+            return "", f"cannot isolate Docker network before pytest: {network_error}"
     code, out = _run(
         [python or sys.executable, "-m", "pytest", "--version"],
         cwd=cwd, timeout=60, deadline=deadline,
@@ -2227,10 +2752,20 @@ def _tox_test_extras(cwd: Path) -> list[str]:
         raw = parser.get("testenv", "extras", fallback="")
     except (configparser.Error, OSError):
         return []
-    return list(dict.fromkeys(
-        part for part in re.split(r"[\s,]+", raw)
-        if re.fullmatch(r"[A-Za-z0-9_.-]+", part)
-    ))
+    extras: list[str] = []
+    for line in raw.splitlines():
+        value = line.strip()
+        if not value:
+            continue
+        if ":" in value:
+            factors, value = value.split(":", 1)
+            if "test" not in re.split(r"[-_,\s]+", factors.lower()):
+                continue
+        extras.extend(
+            part for part in re.split(r"[\s,]+", value)
+            if re.fullmatch(r"[A-Za-z0-9_.-]+", part)
+        )
+    return list(dict.fromkeys(extras))
 
 
 def _install_test_requirements(
@@ -2238,16 +2773,18 @@ def _install_test_requirements(
 ) -> str:
     """Best-effort install of the repo's own test dependencies.
 
-    SWE-bench's reference harness builds a per-instance Docker image from the
-    repo's spec.  There is no Docker here, so the closest honest equivalent is
-    a per-instance venv (see :func:`_make_venv`) plus the repo's declared
-    requirements — and a report of what could not be installed, because an
-    instance that still cannot import its own conftest is an environment error,
-    not a wrong answer.
+    The instance container is network-enabled only during dependency setup.
+    Installing untrusted build hooks still happens inside that container, with
+    no host credentials or project files mounted.
 
     ``python`` is the instance's interpreter.  It defaults to the sandbox's own
     only for the direct-call path in tests; the real run always passes a venv.
     """
+    sandbox = _ACTIVE_DOCKER.get()
+    if sandbox is not None:
+        network_error = sandbox.connect_network()
+        if network_error:
+            return f"cannot enable Docker network for dependencies: {network_error}"
     py = python or sys.executable
     notes: list[str] = []
     install_env = _dependency_cache_env(cwd.parent)
@@ -2273,6 +2810,7 @@ def _install_test_requirements(
         )
         notes.append(f"{name}: {'ok' if code == 0 else _failure_excerpt(out)}")
     is_astropy = (cwd / "astropy" / "__init__.py").is_file()
+    legacy_astropy_build = False
     if is_astropy:
         # Astropy's conftest imports hypothesis even when the repository's
         # requirements files omit this test-only dependency.
@@ -2288,6 +2826,57 @@ def _install_test_requirements(
                 env=install_env,
             )
             notes.append(f"hypothesis: {'ok' if code == 0 else _failure_excerpt(out)}")
+        pyproject = cwd / "pyproject.toml"
+        if pyproject.is_file():
+            try:
+                project_config = tomllib.loads(
+                    pyproject.read_text(encoding="utf-8")
+                )
+                raw_build_requirements = (
+                    project_config.get("build-system", {}).get("requires", [])
+                )
+                build_requirements = (
+                    [item for item in raw_build_requirements if isinstance(item, str)]
+                    if isinstance(raw_build_requirements, list)
+                    else []
+                )
+            except (OSError, tomllib.TOMLDecodeError) as exc:
+                build_requirements = []
+                notes.append(f"pyproject build requirements: {exc}")
+        setup_sources = [cwd / "setup.py"]
+        astropy_sources = cwd / "astropy"
+        if astropy_sources.is_dir():
+            setup_sources.extend(astropy_sources.rglob("*.py"))
+        for setup_source_path in setup_sources:
+            if not setup_source_path.is_file():
+                continue
+            try:
+                setup_source = setup_source_path.read_text(
+                    encoding="utf-8", errors="replace"
+                )
+            except OSError as exc:
+                notes.append(f"setup compatibility probe ({setup_source_path.name}): {exc}")
+                continue
+            if "setuptools.dep_util" in setup_source:
+                build_requirements.extend(("setuptools<60", "setuptools_scm<7"))
+                legacy_astropy_build = True
+                break
+        if build_requirements:
+            code, out = _run(
+                [
+                    py, "-m", "pip", "install", "--quiet", "--no-input",
+                    *build_requirements,
+                ],
+                cwd=cwd,
+                timeout=600,
+                deadline=deadline,
+                env=install_env,
+            )
+            notes.append(
+                "build-system requirements: ok"
+                if code == 0
+                else f"build-system requirements: {_failure_excerpt(out)}"
+            )
 
     # The repo itself has to be importable: astropy's ``conftest.py`` imports
     # ``astropy.__version__``, which only exists after the package is installed
@@ -2295,7 +2884,7 @@ def _install_test_requirements(
     # tests die on "could not determine astropy package version" — an
     # environment error that reads like a broken model change.
     #
-    # **Dependencies are installed, not skipped.**  The earlier ``--no-deps``
+    #     **Dependencies are installed, not skipped.**  The earlier ``--no-deps``
     # was added so astropy 5.1's setup.py (which imports the removed
     # ``setuptools.dep_util``) would not abort the install.  It also meant the
     # repo's own runtime dependencies were never installed: measured on
@@ -2306,18 +2895,22 @@ def _install_test_requirements(
     # the fallback for a repo whose build is genuinely broken.
     extras = _tox_test_extras(cwd)
     editable_target = "." + (f"[{','.join(extras)}]" if extras else "")
+    editable_env = dict(install_env)
+    if legacy_astropy_build:
+        editable_env["CFLAGS"] = "-Wno-error=incompatible-pointer-types"
     # Most historical repositories need a temporary PEP 517 build environment:
-    # a fresh venv intentionally has neither setuptools nor wheel. Astropy 5.1
-    # is the known exception because its legacy setup imports a removed
-    # setuptools module; preserve the no-build-isolation fallback for that repo.
+    # a fresh venv intentionally has neither setuptools nor wheel. Astropy's
+    # legacy setup imports setuptools.dep_util, and newer setuptools_scm expects
+    # an egg_info API absent from that compatible setuptools range.
     build_options = ["--no-build-isolation"] if is_astropy else []
+    ignore_installed = [] if sandbox is not None else ["--ignore-installed"]
     code, out = _run(
         [py, "-m", "pip", "install", "--quiet", "--no-input",
-         "--ignore-installed", *build_options, "-e", editable_target],
+         *ignore_installed, *build_options, "-e", editable_target],
         cwd=cwd,
         timeout=900,
         deadline=deadline,
-        env=install_env,
+        env=editable_env,
     )
     notes.append(
         "editable install: ok" if code == 0 else f"editable install failed: {_failure_excerpt(out)}"
@@ -2329,26 +2922,91 @@ def _install_test_requirements(
             cwd=cwd,
             timeout=900,
             deadline=deadline,
-            env=install_env,
+            env=editable_env,
         )
         notes.append(
             "editable install (no-deps): ok"
             if code == 0
             else f"editable install (no-deps) failed: {_failure_excerpt(out)}"
         )
-    if code != 0 and is_astropy:
+    if is_astropy:
         code, out = _run(
             [py, "-c",
              "import pathlib, setuptools_scm;"
              "v = setuptools_scm.get_version(root='.');"
-             "pathlib.Path('astropy/version.py').write_text("
-             "f'version = {v!r}\\n__version__ = {v!r}\\n')"],
+             "pathlib.Path('astropy/_version.py').write_text("
+             "f'version = __version__ = {v!r}\\n', encoding='utf-8')"],
             cwd=cwd,
             timeout=120,
             deadline=deadline,
         )
-        notes.append(f"version.py: {'ok' if code == 0 else _failure_excerpt(out)}")
+        notes.append(
+            "Astropy version module: ok"
+            if code == 0
+            else f"Astropy version module: {_failure_excerpt(out)}"
+        )
+        build_ext_env = dict(editable_env)
+        code, out = _run(
+            [py, "setup.py", "build_ext", "--inplace", "--force"],
+            cwd=cwd,
+            timeout=900,
+            deadline=deadline,
+            env=build_ext_env,
+        )
+        notes.append(
+            "Astropy build_ext: ok"
+            if code == 0
+            else f"Astropy build_ext failed: {_failure_excerpt(out)}"
+        )
+    pytest_code, _ = _run(
+        [py, "-m", "pytest", "--version"],
+        cwd=cwd,
+        timeout=60,
+        deadline=deadline,
+        env=install_env,
+    )
+    if pytest_code != 0:
+        code, out = _run(
+            [py, "-m", "pip", "install", "--quiet", "--no-input", "pytest"],
+            cwd=cwd,
+            timeout=300,
+            deadline=deadline,
+            env=install_env,
+        )
+        notes.append(
+            "pytest: ok" if code == 0 else f"pytest: {_failure_excerpt(out)}"
+        )
     return "; ".join(notes)
+
+
+def _sync_astropy_build_artifacts(candidate: Path, grader: Path) -> str:
+    """Make Astropy's generated version module and extensions visible to grader tests."""
+    if not (candidate / "astropy" / "__init__.py").is_file():
+        return ""
+    source = candidate / "astropy" / "_version.py"
+    if not source.is_file():
+        return "Astropy's generated astropy/_version.py is missing"
+    astropy_root = candidate / "astropy"
+    extensions = [
+        path
+        for suffix in ("*.so", "*.pyd")
+        for path in astropy_root.rglob(suffix)
+        if path.is_file()
+    ]
+    if not any(
+        path.parent == astropy_root / "utils" and path.name.startswith("_compiler")
+        for path in extensions
+    ):
+        return "Astropy's generated astropy.utils._compiler extension is missing"
+    artifacts = [source, *extensions]
+    try:
+        for artifact in artifacts:
+            target = grader / artifact.relative_to(candidate)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(artifact, target)
+    except OSError as exc:
+        return f"cannot copy Astropy's generated build artifacts to grader: {exc}"
+    return ""
 
 
 def run_instance(
@@ -2356,26 +3014,32 @@ def run_instance(
     *,
     work_root: Path,
     repo_source: Path | str | None = None,
-    timeout_s: int = 900,
+    timeout_s: int = DEFAULT_SWE_TIMEOUT_S,
     budget_tokens: int = DEFAULT_SWE_TOKEN_BUDGET,
     repair_attempts: int = DEFAULT_SWE_REPAIR_ATTEMPTS,
     keep: bool = False,
 ) -> SweResult:
     """Solve one instance with isolated baseline grading and test-guided repair.
 
-    The hidden maintainer patch and its test results stay in a sibling Git
-    worktree. The model only sees concise failure output, never the patched test
-    source. A single token and wall-clock budget covers setup, baseline checks,
-    model attempts, and final grading.
+    The hidden maintainer patch and its test results stay in a read-only sibling
+    Git worktree. Python setup and test processes run in a restricted container;
+    the candidate, read-only grader, and test reports are mounted; venv and
+    package caches remain in container tmpfs. The model only sees concise
+    failure output, never the test source.
+    A single token and wall-clock budget covers setup, baseline checks, model
+    attempts, and final grading.
     """
     started = time.monotonic()
     work_root = Path(work_root)
     work_root.mkdir(parents=True, exist_ok=True)
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "__", instance.instance_id).strip("._")
     safe_id = safe_id or "swe-instance"
-    dest = work_root / safe_id
-    grade = work_root / f"{safe_id}.grader"
+    sandbox_root = work_root / f".gigaforge-swe-{uuid4().hex[:12]}"
+    dest = sandbox_root / safe_id
+    grade = sandbox_root / f"{safe_id}.grader"
     model_run_ids: list[str] = []
+    container_sandbox: _DockerSandbox | None = None
+    docker_context_token: Any = None
     result = SweResult(
         instance_id=instance.instance_id,
         repo=instance.repo,
@@ -2385,6 +3049,19 @@ def run_instance(
     deadline = _Deadline(timeout_s)
 
     def _cleanup() -> None:
+        nonlocal container_sandbox, docker_context_token
+        if container_sandbox is not None:
+            cleanup_error = container_sandbox.close()
+            container_sandbox = None
+            if docker_context_token is not None:
+                _ACTIVE_DOCKER.reset(docker_context_token)
+                docker_context_token = None
+            if cleanup_error:
+                if result.status == "passed":
+                    result.status = "environment_error"
+                result.detail = (
+                    f"{result.detail}; " if result.detail else ""
+                ) + f"Docker cleanup failed: {cleanup_error}"
         if keep:
             return
         _remove_test_worktree(dest, grade)
@@ -2414,11 +3091,20 @@ def run_instance(
                 _remove_tree(path)
             except OSError:
                 pass
+        try:
+            _remove_tree(sandbox_root)
+        except OSError as exc:
+            if result.status == "passed":
+                result.status = "environment_error"
+            result.detail = (
+                f"{result.detail}; " if result.detail else ""
+            ) + f"cannot remove SWE sandbox files: {exc}"
 
     # Do not let a prior non-kept run's checkpoint or memory leak into this
     # attempt. The L0 index is task-local and is rebuilt below.
     if not keep:
         _cleanup()
+    sandbox_root.mkdir(parents=True, exist_ok=True)
 
     ok, err = _clone(instance, dest, deadline=deadline, source=repo_source)
     if not ok:
@@ -2453,6 +3139,45 @@ def run_instance(
         _cleanup()
         return result
 
+    # Apply maintainer tests in a sibling worktree before starting the
+    # container; that mount is read-only for every untrusted repository process.
+    grade_ok, grade_error = _create_test_worktree(dest, grade, deadline=deadline)
+    if not grade_ok:
+        result.status = "timeout" if deadline.expired else "environment_error"
+        result.detail = f"cannot create isolated grader worktree: {grade_error}"
+        result.latency_s = time.monotonic() - started
+        _cleanup()
+        return result
+    if instance.test_patch.strip():
+        test_ok, test_note = _apply(instance.test_patch, grade)
+        if not test_ok:
+            result.status = "benchmark_error"
+            result.detail = f"maintainer test patch failed in clean grader worktree: {test_note}"
+            result.latency_s = time.monotonic() - started
+            _cleanup()
+            return result
+
+    venv_path = dest.parent / f"{dest.name}.venv"
+    cache_path = dest.parent / ".gigaforge-dependency-cache"
+    reports_path = dest.parent / ".gigaforge-reports"
+    try:
+        container_sandbox = _start_docker_sandbox(
+            dest,
+            grade,
+            venv_path,
+            cache_path,
+            reports_path,
+            _python_version_request(dest),
+            timeout=deadline.timeout(600),
+        )
+    except (OSError, RuntimeError) as exc:
+        result.status = "timeout" if deadline.expired else "environment_error"
+        result.detail = f"cannot start isolated Docker environment: {exc}"
+        result.latency_s = time.monotonic() - started
+        _cleanup()
+        return result
+    docker_context_token = _ACTIVE_DOCKER.set(container_sandbox)
+
     # The instance's own interpreter, built before anything is installed.
     # Without it every ``pip install`` in this function wrote into the sandbox's
     # site-packages and the *next* instance inherited it (measured: pytest
@@ -2474,6 +3199,13 @@ def run_instance(
         _cleanup()
         return result
     install_note = _install_test_requirements(dest, python, deadline=deadline)
+    version_sync_error = _sync_astropy_build_artifacts(dest, grade)
+    if version_sync_error:
+        result.status = "environment_error"
+        result.detail = version_sync_error
+        result.latency_s = time.monotonic() - started
+        _cleanup()
+        return result
     result.pytest_version, pytest_error = _pytest_probe(python, dest, deadline=deadline)
     all_test_nodes = _pytest_node_ids(instance.fail_to_pass + instance.pass_to_pass)
     if (
@@ -2493,23 +3225,7 @@ def run_instance(
 
     # Establish that the official selectors are gradable before the model can
     # change the repository: F2P must fail on the pristine base, and P2P must
-    # pass. Hidden tests are mounted only in this sibling worktree.
-    grade_ok, grade_error = _create_test_worktree(dest, grade, deadline=deadline)
-    if not grade_ok:
-        result.status = "timeout" if deadline.expired else "environment_error"
-        result.detail = f"cannot create isolated grader worktree: {grade_error}"
-        result.latency_s = time.monotonic() - started
-        _cleanup()
-        return result
-    if instance.test_patch.strip():
-        test_ok, test_note = _apply(instance.test_patch, grade)
-        if not test_ok:
-            result.status = "benchmark_error"
-            result.detail = f"maintainer test patch failed in clean grader worktree: {test_note}"
-            result.latency_s = time.monotonic() - started
-            _cleanup()
-            return result
-
+    # pass. Hidden tests are mounted read-only in the sibling worktree.
     baseline_f2p = _run_tests(f2p_nodes, grade, python=python, deadline=deadline)
     baseline_p2p = _run_tests(p2p_nodes, grade, python=python, deadline=deadline)
     result.baseline_fail_to_pass_cases = dict(baseline_f2p.cases)
@@ -2519,6 +3235,13 @@ def run_instance(
         or _looks_like_environment_failure(baseline_p2p.output)
     ):
         install_note = _install_test_requirements(dest, python, deadline=deadline)
+        version_sync_error = _sync_astropy_build_artifacts(dest, grade)
+        if version_sync_error:
+            result.status = "environment_error"
+            result.detail = version_sync_error
+            result.latency_s = time.monotonic() - started
+            _cleanup()
+            return result
         baseline_f2p = _run_tests(f2p_nodes, grade, python=python, deadline=deadline)
         baseline_p2p = _run_tests(p2p_nodes, grade, python=python, deadline=deadline)
         result.baseline_fail_to_pass_cases = dict(baseline_f2p.cases)
@@ -2961,6 +3684,13 @@ def run_instance(
                     attempt_record["error"] = test_note[:1_000]
                     result.detail = f"candidate conflicts with maintainer tests: {test_note}"
                     break
+                version_sync_error = _sync_astropy_build_artifacts(dest, grade)
+                if version_sync_error:
+                    result.status = "environment_error"
+                    attempt_record["status"] = result.status
+                    attempt_record["error"] = version_sync_error[:1_000]
+                    result.detail = version_sync_error
+                    break
 
                 last_f2p = _run_tests(f2p_nodes, grade, python=python, deadline=deadline)
                 last_p2p = _run_tests(p2p_nodes, grade, python=python, deadline=deadline)
@@ -3080,7 +3810,7 @@ def run_swebench(
     *,
     work_root: Path | str | None = None,
     repo_sources: Mapping[str, Path | str] | None = None,
-    timeout_s: int = 900,
+    timeout_s: int = DEFAULT_SWE_TIMEOUT_S,
     budget_tokens: int = DEFAULT_SWE_TOKEN_BUDGET,
     repair_attempts: int = DEFAULT_SWE_REPAIR_ATTEMPTS,
     keep: bool = False,

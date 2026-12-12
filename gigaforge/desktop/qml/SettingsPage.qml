@@ -9,21 +9,6 @@ Item {
     property alias credentialInput: credential
     signal visualSettingsEdited(var values)
 
-    function focusConnection() {
-        if (!visible || root.host.navigationModal) return
-        credential.forceActiveFocus(Qt.ShortcutFocusReason)
-        revealConnection()
-    }
-
-    function revealConnection() {
-        if (!credential.activeFocus || !visible) return
-        const pane = settingsScroll.contentItem
-        const top = connectionHeading.mapToItem(pane.contentItem, 0, 0).y
-        pane.contentY = Math.max(0, Math.min(top - 12, pane.contentHeight - pane.height))
-    }
-
-    signal visualSettingsEdited(var values)
-
     ThemeTokens {
         id: themeTokens
         themeName: bridge.appearanceTheme
@@ -33,7 +18,6 @@ Item {
     }
 
     GlassCard {
-        materialRole: "settings"
         anchors.fill: parent
         inset: 0
 
@@ -48,9 +32,6 @@ Item {
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: availableWidth
-                // The first activation of this page can precede its first layout.
-                onContentHeightChanged: if (credential && credential.activeFocus)
-                    Qt.callLater(root.revealConnection)
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
@@ -280,7 +261,6 @@ Item {
                     }
 
                     Text {
-                        id: connectionHeading
                         text:root.host.tr("01 · Подключение", "01 · Connection")
                         color: themeTokens.mist
                         font.family: themeTokens.display
@@ -293,10 +273,10 @@ Item {
 
                     Text {
                         text: bridge.credentialConfigured
-                              ? root.host.tr("Ключ уже настроен. Чтобы сохранить изменения подключения, введите ключ заново.",
-                                             "A key is configured. Re-enter it to save connection changes.")
-                              : root.host.tr("Ключ не настроен. Для запроса каталога API нужен ключ GigaChat.",
-                                             "A GigaChat key is required to request the API catalog.")
+                              ? root.host.tr("Ключ сохранён в .env проекта. Введите новый, чтобы заменить.",
+                                          "A key is saved in the project .env. Enter a new one to replace it.")
+                              : root.host.tr("Ключ ещё не сохранён: окно работает только на чтение.",
+                                          "No key is saved yet; the window is read-only.")
                         color: themeTokens.graphite
                         font.pixelSize: Math.round(11.5 * root.host.textScale)
                         wrapMode: Text.WordWrap
@@ -316,12 +296,11 @@ Item {
                     TextField {
                         id: credential
                         objectName: "settingsCredentialField"
-                        Accessible.name: root.host.tr("Новый ключ GigaChat", "New GigaChat key")
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         placeholderText: bridge.credentialConfigured
                             ? root.host.tr("Введите новый ключ для замены сохранённого", "Enter a new key to replace the saved one")
-                            : root.host.tr("Введите ключ GigaChat", "Enter a GigaChat key")
+                            : root.host.tr("Введите credential", "Enter credential")
                         echoMode: TextInput.Password
                         Layout.topMargin: 2 * root.host.densityScale
                         selectByMouse: true
@@ -438,8 +417,7 @@ Item {
                     CheckBox {
                         id: tlsCheck
                         objectName: "settingsTlsCheck"
-                        text: root.host.tr("Проверять TLS-сертификат", "Verify TLS certificate")
-                        Accessible.description: tlsHint.text
+                        text:root.host.tr("Проверять TLS-сертификат", "Verify TLS certificate")
                         checked: bridge.verifyTls
                         Layout.fillWidth: true
                         contentItem: Text {
@@ -468,13 +446,11 @@ Item {
                         }
                     }
                     Text {
-                        id: tlsHint
-                        objectName: "settingsTlsHint"
                         text: tlsCheck.checked
-                            ? root.host.tr("Проверка включена. При ошибке сертификата укажите путь к доверенному набору сертификатов провайдера в GIGAFORGE_CA_CERT.",
-                                           "Verification is on. For certificate errors, set GIGAFORGE_CA_CERT to the path of a trusted CA bundle from your provider.")
-                            : root.host.tr("Проверка отключена. Этот режим только для разработки. Перед отправкой настоящего ключа включите проверку TLS.",
-                                           "Verification is off. This mode is for development only. Enable TLS verification before sending a real key.")
+                              ? root.host.tr("Проверка включена. При ошибке сертификата укажите доверенный набор сертификатов провайдера в GIGAFORGE_CA_CERT.",
+                                          "Verification is enabled. For certificate errors, set GIGAFORGE_CA_CERT to a trusted provider CA bundle.")
+                              : root.host.tr("Проверка отключена только для разработки. Перед отправкой ключа включите TLS.",
+                                          "Verification is disabled for development only. Enable TLS before sending a real key.")
                         color: tlsCheck.checked ? themeTokens.ink3 : themeTokens.warn
                         font.pixelSize: Math.round(10.5 * root.host.textScale)
                         wrapMode: Text.WordWrap
@@ -746,7 +722,7 @@ Item {
                     Repeater {
                         model: [
                             { k: root.host.tr("Ключ", "Key"),
-                              v: bridge.credentialConfigured ? root.host.tr("задан", "configured") : root.host.tr("не задан", "not set"),
+                              v: bridge.credentialConfigured ? root.host.tr("сохранён", "saved") : root.host.tr("не задан", "not set"),
                               c: bridge.credentialConfigured ? themeTokens.verified : themeTokens.fail },
                             { k: root.host.tr("Проверка TLS", "TLS verification"),
                               v: bridge.verifyTls ? root.host.tr("включена", "on") : root.host.tr("выключена", "off"),

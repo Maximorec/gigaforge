@@ -35,9 +35,9 @@ QtObject {
     // #65727D was 3.01 on graphite's surface3 and #648B79 was 3.66 on
     // verdant's, so both were lifted until the quietest rung still clears AA.
     readonly property color ink: light ? "#0B1B24" : jubileeTheme ? "#E8F4FA" : graphiteTheme ? "#EAF1F8" : "#E3F5EC"
-    readonly property color ink2: light ? "#3C5563" : jubileeTheme ? "#92ADBC" : graphiteTheme ? "#C1D0DF" : "#D7EFE3"
-    readonly property color ink3: light ? "#4E6973" : jubileeTheme ? "#7694A3" : graphiteTheme ? "#A2B4C5" : "#83B3A0"
-    readonly property color ink4: light ? "#5A6E75" : jubileeTheme ? "#7190A0" : graphiteTheme ? "#91A4B8" : "#789F8D"
+    readonly property color ink2: light ? "#3C5563" : jubileeTheme ? "#B6CBD5" : graphiteTheme ? "#C1D0DF" : "#D7EFE3"
+    readonly property color ink3: light ? "#4E6973" : jubileeTheme ? "#A1BDC9" : graphiteTheme ? "#A2B4C5" : "#83B3A0"
+    readonly property color ink4: light ? "#5A6E75" : jubileeTheme ? "#91AAB8" : graphiteTheme ? "#91A4B8" : "#789F8D"
     readonly property color graphite: light ? "#435C67" : jubileeTheme ? "#B7CCD6" : graphiteTheme ? "#C1D0DF" : "#C7E4D6"
     readonly property color mist: light ? "#596F77" : jubileeTheme ? "#92ADBC" : graphiteTheme ? "#91A4B8" : "#91B5A2"
 
@@ -117,6 +117,10 @@ QtObject {
     readonly property color glassTop: light ? "#F3FFFFFF" : jubileeTheme ? "#B80D1C2A" : graphiteTheme ? "#98151E2B" : "#A00B2B22"
     readonly property color glassBottom: light ? "#E8F4F9FA" : jubileeTheme ? "#B8081623" : graphiteTheme ? "#A00E1520" : "#9A0A241C"
 
+    readonly property color kineticSendStart: light ? "#2853A8" : "#75E7FF"
+    readonly property color kineticSendMiddle: light ? "#414BA9" : "#849BFF"
+    readonly property color kineticSendEnd: light ? "#6942A8" : "#BC8AFF"
+    readonly property color kineticSendInk: light ? "#FFFFFF" : "#101B38"
     readonly property color actionInk: light ? "#FFFFFF" : jubileeTheme ? "#030B14" : graphiteTheme ? "#07121B" : "#06251B"
 
     readonly property string display: "Segoe UI"

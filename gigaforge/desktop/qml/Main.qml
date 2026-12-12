@@ -8,12 +8,24 @@ import "JubileeReference.js" as JubileeReference
 
 ApplicationWindow {
     id: window
+    readonly property real jubileeFieldPhase: ambientBackdrop.fieldPhase
     visible: true
     width: 1540
     height: 980
     minimumWidth: 1024
     minimumHeight: 740
     title: "GigaForge · Jubilee"
+
+    // Explicit developer capture of the actual application scene (no auto capture).
+    // Call with an absolute writable path from the host or QML debugger.
+    function captureJubileeScreenshot(path) {
+        if (typeof path !== "string" || path.length === 0 || !window.visible)
+            return false
+        return window.contentItem.grabToImage(function(result) {
+            const ok = result.saveToFile(path)
+            console.info("Jubilee screenshot", ok ? "saved" : "failed", path)
+        })
+    }
     color: themeTokens.paper
 
     property string activePage: bridge.startPage
@@ -402,6 +414,30 @@ ApplicationWindow {
             attention: window.tr("ВНИМАНИЕ", "ATTENTION")
         }
         return labels[organismState] || labels.awake
+    }
+    readonly property string overviewPhase: {
+        const phases = {
+            dormant: "ready",
+            awake: "ready",
+            thinking: "thinking",
+            exploring: "research",
+            executing: "working",
+            completed: "done",
+            attention: "attention"
+        }
+        return phases[organismState] || "ready"
+    }
+    readonly property string overviewPhaseLabel: {
+        const labels = {
+            ready: window.tr("Готовность", "Ready"),
+            thinking: window.tr("Размышление", "Thinking"),
+            research: window.tr("Исследование", "Research"),
+            working: window.tr("Выполнение", "Working"),
+            checking: window.tr("Проверка", "Checking"),
+            done: window.tr("Завершение", "Done"),
+            attention: window.tr("Внимание", "Attention")
+        }
+        return labels[overviewPhase]
     }
     readonly property string displayRunStatus: {
         const raw = String(bridge.lastRunStatus || "").toLowerCase()
@@ -1318,6 +1354,8 @@ ApplicationWindow {
         railWidth: chatHistoryPanel.width
         motionEnabled: bridge.motionEnabled
         visualSettings: window.jubileeVisualSettings
+        workMode: window.activePage
+        typing: taskComposer.inputField.activeFocus
     }
 
     ColumnLayout {
@@ -1755,32 +1793,57 @@ ApplicationWindow {
                     id: pageHeading
                     objectName: "pageHeading"
                     Layout.fillWidth: true
-                    Layout.leftMargin: 24 * window.densityScale
-                    Layout.rightMargin: 24 * window.densityScale
+                    Layout.leftMargin: window.activePage === "overview" ? 0 : 24 * window.densityScale
+                    Layout.rightMargin: window.activePage === "overview" ? 0 : 24 * window.densityScale
                     Layout.topMargin: window.activePage === "forge" ? 4 * window.densityScale
                         : (window.activePage === "overview" && window.height < 860 ? 4
                             : window.activePage === "overview" && window.height < 900 ? 6 : 12)
                         * window.densityScale
-                    Layout.preferredHeight: pageHeadingRow.implicitHeight
-                        + (window.activePage === "overview"
-                            ? (window.height < 860 ? 6 : window.height < 900 ? 10 : 16)
-                                * window.densityScale : 0)
+                    Layout.preferredHeight: window.activePage === "overview"
+                        ? overviewHero.implicitHeight
+                        : pageHeadingRow.implicitHeight
 
                     GlassCard {
                         anchors.fill: parent
-                        visible: window.activePage === "overview"
+                        visible: themeTokens.jubileeTheme && window.activePage === "forge"
+                        surface: "#780A1F2D"
                         glass: true
                         inset: 0
+                    }
+
+                    HeroStrip {
+                        id: overviewHero
+                        objectName: "overviewHeroStrip"
+                        anchors.fill: parent
+                        visible: window.activePage === "overview"
+                        host: window
+                        tokens: themeTokens
+                        eyebrow: window.pageEyebrow
+                        title: window.pageTitle
+                        subtitle: window.pageSubtitle
+                        micro: bridge.projectName + " · "
+                            + bridge.files.length + window.tr(" файлов", " files")
+                        language: window.lang
+                        phase: window.overviewPhase
+                        phaseLabel: window.overviewPhaseLabel
+                        actionText: window.tr("Новая задача", "New task")
+                        textScale: window.textScale
+                        densityScale: window.densityScale
+                        light: bridge.isLightTheme
+                        motionEnabled: bridge.motionEnabled && window.jubileeVisualSettings.motion !== false
+                        onActionRequested: taskComposer.inputField.forceActiveFocus()
                     }
 
                     RowLayout {
                         id: pageHeadingRow
                         anchors.fill: parent
+                        visible: window.activePage !== "overview"
                         anchors.leftMargin: window.activePage === "overview" ? 12 : 0
                         anchors.rightMargin: window.activePage === "overview" ? 12 : 0
                         spacing: 18 * window.densityScale
 
                         ColumnLayout {
+                            objectName: "forgeHeadingText"
                             Layout.fillWidth: true
                             spacing: 0 * window.densityScale
                             Text {
@@ -1824,8 +1887,7 @@ ApplicationWindow {
                             spacing: 6 * window.densityScale
                             Item {
                                 id: overviewCoreStage
-                                visible: (window.activePage === "overview"
-                                    || window.activePage === "forge")
+                                visible: window.activePage === "forge"
                                     && mainWorkspacePane.width >= 700
                                     && window.height >= 760
                                 Layout.preferredWidth: visible
@@ -1858,7 +1920,7 @@ ApplicationWindow {
                                     organismState: window.organismState
                                     energy: window.organismEnergy
                                     active: window.activePage === "overview" || window.activePage === "forge"
-                                    motionEnabled: bridge.motionEnabled
+                                    motionEnabled: bridge.motionEnabled && window.jubileeVisualSettings.motion !== false
                                     accent: window.organismAccent
                                     secondary: window.organismSecondary
                                     Accessible.name: window.tr("GigaCore · ", "GigaCore · ") + window.organismStateLabel
@@ -1915,8 +1977,7 @@ ApplicationWindow {
                             }
                             Text {
                                 objectName: "overviewTeamStatus"
-                                visible: window.activePage === "overview"
-                                    || window.activePage === "forge"
+                                visible: window.activePage === "forge"
                                 text: overviewPage.taskParticipants.length === 1
                                     ? String(overviewPage.taskParticipants[0].name || "Agent") + " · "
                                         + String(overviewPage.taskParticipants[0].status || "")
@@ -1935,33 +1996,6 @@ ApplicationWindow {
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                                 Layout.topMargin: -2 * window.densityScale
-                            }
-                            Button {
-                                objectName: "overviewNewTaskButton"
-                                visible: window.activePage === "overview"
-                                text: window.tr("Новая задача", "New task")
-                                Accessible.name: window.tr("Перейти к вводу новой задачи", "Focus the new task field")
-                                onClicked: taskComposer.inputField.forceActiveFocus()
-                                Layout.preferredHeight: 32
-                                background: Rectangle {
-                                    radius: themeTokens.radiusControl
-                                    gradient: Gradient {
-                                        GradientStop { position: 0.0; color: themeTokens.primary }
-                                        GradientStop { position: 1.0; color: themeTokens.primaryDeep }
-                                    }
-                                    border.color: parent.activeFocus ? themeTokens.ink : "transparent"
-                                    border.width: parent.activeFocus ? 2 : 0
-                                }
-                                contentItem: Text {
-                                    text: parent.text
-                                    color: themeTokens.actionInk
-                                    font.pixelSize: Math.round(11 * window.textScale)
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    leftPadding: 12
-                                    rightPadding: 12
-                                }
                             }
                         }
                     }

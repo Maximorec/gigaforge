@@ -138,6 +138,56 @@ class TestTheBenchRuns:
         assert body.count("<h1") == 1
         assert body.count("<style") == 1
 
+    def test_clean_copy_test_failure_blocks_bench_success(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        from types import SimpleNamespace
+
+        diff = """--- a/math_utils.py
++++ b/math_utils.py
+@@ -1,2 +1,2 @@
+ def add(a, b):
+-    return a - b
++    return a + b
+"""
+        fixture = TaskFixture(
+            name="test-gate-failure",
+            repo_files={"math_utils.py": "def add(a, b):\n    return a - b\n"},
+            task="Fix add",
+            target_function="add",
+            target_file="math_utils.py",
+            plan_response="{}",
+            code_responses=[],
+            review_responses=[],
+            test_command=[sys.executable, "-c", "raise SystemExit(1)"],
+            expected_diff_substring="return a + b",
+        )
+
+        class _AcceptedPipeline:
+            def __init__(self, **kwargs):
+                pass
+
+            def run(self, *args, **kwargs):
+                return SimpleNamespace(
+                    accepted=True,
+                    final_diff=diff,
+                    changed_files=["math_utils.py"],
+                    cache_hit=False,
+                    error="",
+                )
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(
+            "gigaforge.core.pipeline.TaskPipeline", _AcceptedPipeline
+        )
+        result = BenchRunner(work_root=tmp_path, tasks=[fixture]).run_all()[0]
+
+        assert result.tests_passed_after_apply is False
+        assert result.success is False
+        assert "exited with code 1" in result.error
+
 
 class TestTheCliContractCiGatesOn:
     def test_out_writes_json_and_exits_zero(self, tmp_path: Path) -> None:

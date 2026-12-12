@@ -1,13 +1,10 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "photonic/materia.js" as Materia
 
 GlassCard {
     id: root
     property var host
-    readonly property bool materiaControls: root.host && root.host.materialDesign === true
-    function mc(c) { return Qt.rgba(c[0],c[1],c[2],c[3]) }
     property real workspaceWidth: 0
     property alias inputField: composer
     readonly property bool compactDock: root.host.height < 1180 || root.workspaceWidth < 1450
@@ -27,7 +24,7 @@ GlassCard {
         compact: bridge.density === "compact"
         motion: bridge.motionEnabled
     }
-    visible: root.host.activePage !== "settings" && root.host.activePage !== "files" && root.host.activePage !== "intellectus"
+    visible: root.host.activePage !== "settings" && root.host.activePage !== "files"
     Layout.fillWidth: true
     Layout.preferredHeight: (root.compactDock
         ? (bridge.mode === "chat" ? 112 : bridge.mode === "goal" ? 160 : 138)
@@ -35,12 +32,11 @@ GlassCard {
         + (bridge.attachments.length ? (root.compactDock ? 22 : 32) : 0)
         + (root.host.adaptiveWorkspaceIntent !== "general"
             ? (root.compactDock ? 20 : 30) : 0)
-    Layout.leftMargin: root.host.aureaComposition ? 0 : 16 * root.host.densityScale
-    Layout.rightMargin: root.host.aureaComposition ? 0 : 16 * root.host.densityScale
+    Layout.leftMargin: 16 * root.host.densityScale
+    Layout.rightMargin: 16 * root.host.densityScale
     Layout.bottomMargin: 14 * root.host.densityScale
-    inset: root.host.aureaComposition ? root.host.compositionRhythm.gap : root.compactDock ? 8 : 14
+    inset: root.compactDock ? 8 : 14
     glass: true
-    compositionRole: "composer"
     ColumnLayout {
         anchors.fill: parent
         spacing: (root.compactDock ? 3 : 7) * root.host.densityScale
@@ -412,7 +408,7 @@ GlassCard {
             Layout.fillHeight: true
             Layout.minimumHeight: (root.compactDock ? 38 : 50) * root.host.densityScale
             onTextChanged: {
-                const cleaned = root.host.restoringCognitio ? text : bridge.consumeGoalCommand(text)
+                const cleaned = bridge.consumeGoalCommand(text)
                 if (cleaned !== text) {
                     text = cleaned
                     cursorPosition = text.length
@@ -435,12 +431,12 @@ GlassCard {
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             color: themeTokens.ink
-            font.pixelSize: root.materiaControls ? Materia.typeSize("input",root.host.textScale,root.compactDock) : Math.round((root.compactDock ? 13 : 14) * root.host.textScale)
+            font.pixelSize: Math.round((root.compactDock ? 13 : 14) * root.host.textScale)
             background: Rectangle {
                 radius: themeTokens.radiusControl
-                color: root.materiaControls ? "#F0081822" : parent.activeFocus ? themeTokens.surface2 : "transparent"
-                border.color: root.materiaControls ? (composer.activeFocus ? "#B8EBFA" : "#557C87") : "transparent"
-                border.width: root.materiaControls ? (composer.activeFocus ? 2 : 1) : 0
+                color: parent.activeFocus ? themeTokens.surface2 : "transparent"
+                border.color: "transparent"
+                border.width: 0
             }
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Return && !(event.modifiers & Qt.ShiftModifier)) {
@@ -473,14 +469,15 @@ GlassCard {
             }
             Button {
                 objectName: "attachFileButton"
-                visible: true
+                visible: root.host.appliedWorkspaceIntent !== "writing"
+                    || bridge.attachments.length > 0
                 Layout.preferredWidth: 44 * root.host.densityScale
                 Layout.preferredHeight: (root.compactDock ? 32 : 40) * root.host.densityScale
-                enabled: true
-                Accessible.name: root.host.tr("Контекст задачи · SYNAPSE", "Task context · SYNAPSE")
+                enabled: !bridge.running
+                Accessible.name: root.host.tr("Прикрепить файл", "Attach a file")
                 ToolTip.visible: hovered
                 ToolTip.text: Accessible.name
-                onClicked: root.host.openSynapse(0,false)
+                onClicked: root.attachmentFileRequested()
                 background: Rectangle {
                     radius: themeTokens.radiusControl
                     color: parent.hovered ? themeTokens.surface2 : "transparent"
@@ -605,13 +602,7 @@ GlassCard {
                         : !jubileeSend.enabled ? themeTokens.line
                         : jubileeSend.kinetic ? "#C6D8FF" : themeTokens.lineStrong
                     border.width: jubileeSend.activeFocus ? 2 : 1
-                    opacity: jubileeSend.down && !root.materiaControls ? 0.84 : 1
-                    Rectangle {
-                        visible: root.materiaControls && jubileeSend.enabled && jubileeSend.down
-                        anchors.fill: parent; anchors.margins: 2
-                        radius: Math.max(0,parent.radius-2)
-                        color: "#21030B14"
-                    }
+                    opacity: jubileeSend.down ? 0.84 : 1
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2

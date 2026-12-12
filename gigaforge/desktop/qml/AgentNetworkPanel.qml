@@ -393,7 +393,7 @@ Item {
                     active: bridge.running || root.graphParticipants.length > 0
                     energy: root.host.organismEnergy
                     organismState: root.host.organismState
-                    motionEnabled: bridge.motionEnabled
+                    motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
                     accent: root.host.organismAccent
                     secondary: root.host.organismSecondary
                 }

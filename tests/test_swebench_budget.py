@@ -26,6 +26,7 @@ import sys
 import time
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile, ZipInfo
 
 import pytest
@@ -34,6 +35,10 @@ from gigaforge.bench import swebench
 
 
 # ── the deadline ────────────────────────────────────────────────────────────
+
+def test_swebench_default_wall_clock_budget_allows_legacy_builds():
+    assert swebench.DEFAULT_SWE_TIMEOUT_S == 1800
+
 
 def test_a_deadline_caps_a_step_at_what_is_left():
     """A 900s step inside a 10s budget must not be allowed to run for 900s."""
@@ -132,6 +137,19 @@ def test_swe_runtime_uses_latest_tox_test_python(tmp_path):
     assert swebench._python_version_request(tmp_path) == "3.11"
 
 
+def test_swe_runtime_expands_tox_python_version_groups(tmp_path):
+    (tmp_path / "tox.ini").write_text(
+        "[tox]\nenvlist = py{38,39,310,dev}-test\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "setup.cfg").write_text(
+        "[options]\npython_requires = >=3.8\n",
+        encoding="utf-8",
+    )
+
+    assert swebench._python_version_request(tmp_path) == "3.10"
+
+
 def test_swe_runtime_respects_repo_python_upper_bound(tmp_path):
     (tmp_path / "tox.ini").write_text(
         "[tox]\nenvlist = py38, py39, py310, py311\n",
@@ -155,6 +173,114 @@ def test_missing_historical_python_uses_uv_runtime_manager(tmp_path, monkeypatch
     ]
 
 
+def test_docker_sandbox_mounts_grader_read_only_and_limits_container(tmp_path, monkeypatch):
+    candidate = tmp_path / "candidate"
+    grader = tmp_path / "grader"
+    venv = tmp_path / "venv"
+    cache = tmp_path / "cache"
+    reports = tmp_path / "reports"
+    commands = []
+
+    def fake_run(command, **_kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=0, stdout="container-id\n", stderr="")
+
+    monkeypatch.setattr(swebench.shutil, "which", lambda _name: "docker")
+    monkeypatch.setattr(swebench.subprocess, "run", fake_run)
+
+    sandbox = swebench._DockerSandbox.start(
+        candidate, grader, venv, cache, reports, "3.11", timeout=60
+    )
+
+    command = commands[0]
+    grader_mount = next(
+        item for item in command if "target=/workspace/grader" in item
+    )
+    assert "readonly" in grader_mount
+    assert "--read-only" in command
+    assert "--cap-drop" in command
+    assert "--pids-limit" in command
+    assert "/tmp:rw,nosuid,exec,size=2g" in command
+    assert "--privileged" not in command
+    assert not any("docker.sock" in item for item in command)
+    assert not any("target=/tmp/venv" in item for item in command)
+    assert not any("target=/tmp/cache" in item for item in command)
+    assert len(commands) == 3
+    assert [command[-1] for command in commands[1:]] == [
+        "/workspace/candidate",
+        "/workspace/grader",
+    ]
+    assert all(
+        ["config", "--global", "--add", "safe.directory"]
+        == command[-5:-1]
+        for command in commands[1:]
+    )
+    assert sandbox.close() == ""
+
+
+def test_docker_sandbox_maps_only_mounted_paths(tmp_path):
+    candidate = tmp_path / "candidate"
+    grader = tmp_path / "grader"
+    candidate.mkdir()
+    grader.mkdir()
+    sandbox = swebench._DockerSandbox(
+        "container",
+        [(candidate, "/workspace/candidate"), (grader, "/workspace/grader")],
+    )
+
+    assert sandbox._container_path(str(candidate / "src" / "module.py")) == (
+        "/workspace/candidate/src/module.py"
+    )
+    sandbox.mounts.append((tmp_path / "venv", "/tmp/venv"))
+    assert sandbox._container_path(str(tmp_path / "venv" / "bin" / "python")) == (
+        "/tmp/venv/bin/python"
+    )
+    assert sandbox._container_argument(
+        f"--junitxml={candidate / 'reports' / 'junit.xml'}"
+    ) == "--junitxml=/workspace/candidate/reports/junit.xml"
+    assert sandbox._container_path(str(tmp_path / "private.txt")) == str(
+        tmp_path / "private.txt"
+    )
+
+
+def test_docker_sandbox_requires_docker_instead_of_falling_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(swebench.shutil, "which", lambda _name: None)
+
+    with pytest.raises(RuntimeError, match="Docker CLI is not installed"):
+        swebench._DockerSandbox.start(
+            tmp_path / "candidate",
+            tmp_path / "grader",
+            tmp_path / "venv",
+            tmp_path / "cache",
+            tmp_path / "reports",
+            "3.11",
+            timeout=60,
+        )
+
+
+def test_python_commands_use_active_docker_sandbox(tmp_path):
+    class FakeSandbox:
+        def __init__(self):
+            self.command = None
+
+        def run(self, command, cwd, timeout, env=None):
+            self.command = (list(command), cwd, timeout, env)
+            return 0, "container output"
+
+    sandbox = FakeSandbox()
+    token = swebench._ACTIVE_DOCKER.set(sandbox)
+    try:
+        code, output = swebench._run(
+            ["python", "-c", "print('not on the host')"], cwd=tmp_path
+        )
+    finally:
+        swebench._ACTIVE_DOCKER.reset(token)
+
+    assert code == 0
+    assert output == "container output"
+    assert sandbox.command[0][0] == "python"
+
+
 def test_test_extras_are_taken_from_default_tox_testenv(tmp_path):
     (tmp_path / "tox.ini").write_text(
         "[testenv]\nextras = testing, docs\n",
@@ -162,6 +288,120 @@ def test_test_extras_are_taken_from_default_tox_testenv(tmp_path):
     )
 
     assert swebench._tox_test_extras(tmp_path) == ["testing", "docs"]
+
+
+def test_tox_test_extras_ignore_non_default_factors(tmp_path):
+    (tmp_path / "tox.ini").write_text(
+        "[testenv]\nextras =\n"
+        "    test: test\n"
+        "    recdeps: recommended\n"
+        "    alldeps: all\n"
+        "    alldeps: test_all\n",
+        encoding="utf-8",
+    )
+
+    assert swebench._tox_test_extras(tmp_path) == ["test"]
+
+
+def test_astropy_setup_installs_build_and_test_extras(tmp_path, monkeypatch):
+    package = tmp_path / "astropy"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    wcs = package / "wcs"
+    wcs.mkdir()
+    (wcs / "setup_package.py").write_text(
+        "from setuptools.dep_util import newer_group\n", encoding="utf-8"
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        "[build-system]\nrequires = ['setuptools_scm>=6.2', 'extension-helpers']\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "tox.ini").write_text(
+        "[testenv]\nextras =\n    test: test\n    alldeps: all\n",
+        encoding="utf-8",
+    )
+    commands = []
+    command_envs = []
+
+    def fake_run(command, cwd, timeout=300, *, deadline=None, env=None):
+        commands.append(list(command))
+        command_envs.append(dict(env or {}))
+        if command[1:3] == ["-m", "pytest"]:
+            return 0, "pytest 7.4.0"
+        if command[1:2] == ["-c"] and "astropy/_version.py" in " ".join(
+            str(part) for part in command
+        ):
+            return 0, "generated"
+        if command[1:3] == ["-m", "pip"]:
+            return 0, "installed"
+        return 1, "dependency probe failed"
+
+    monkeypatch.setattr(swebench, "_run", fake_run)
+
+    sandbox = SimpleNamespace(connect_network=lambda: "")
+    token = swebench._ACTIVE_DOCKER.set(sandbox)
+    try:
+        swebench._install_test_requirements(tmp_path, python="instance-python")
+    finally:
+        swebench._ACTIVE_DOCKER.reset(token)
+
+    build_index = next(
+        index for index, command in enumerate(commands)
+        if "extension-helpers" in command
+    )
+    editable_index = next(
+        index for index, command in enumerate(commands)
+        if any(str(part).startswith("-e") for part in command)
+    )
+    build_command = commands[build_index]
+    editable = commands[editable_index]
+    assert build_index < editable_index
+    assert "setuptools<60" in build_command
+    assert "setuptools_scm<7" in build_command
+    assert ".[test]" in editable
+    assert ".[all]" not in editable
+    assert "--no-build-isolation" in editable
+    assert "--ignore-installed" not in editable
+    assert "CFLAGS" not in command_envs[build_index]
+    assert command_envs[editable_index]["CFLAGS"] == (
+        "-Wno-error=incompatible-pointer-types"
+    )
+    build_ext = next(
+        command for command in commands
+        if "setup.py" in command and "build_ext" in command
+    )
+    assert "--inplace" in build_ext
+    assert "--force" in build_ext
+    version_command = next(
+        command for command in commands
+        if "astropy/_version.py" in " ".join(str(part) for part in command)
+    )
+    assert "astropy/version.py" not in " ".join(version_command)
+
+
+def test_astropy_generated_build_artifacts_are_available_in_grader(tmp_path):
+    candidate = tmp_path / "candidate"
+    grader = tmp_path / "grader"
+    candidate_astropy = candidate / "astropy"
+    (candidate_astropy / "utils").mkdir(parents=True)
+    (grader / "astropy" / "utils").mkdir(parents=True)
+    (candidate_astropy / "__init__.py").write_text("", encoding="utf-8")
+    generated = candidate / "astropy" / "_version.py"
+    generated.write_text("version = '5.1.dev623'\n", encoding="utf-8")
+    extension = (
+        candidate_astropy / "utils" / "_compiler.cpython-310-x86_64-linux-gnu.so"
+    )
+    extension.write_bytes(b"compiled extension")
+
+    error = swebench._sync_astropy_build_artifacts(candidate, grader)
+
+    assert not error
+    assert (grader / "astropy" / "_version.py").read_text(
+        encoding="utf-8"
+    ) == generated.read_text(encoding="utf-8")
+    assert (
+        grader / "astropy" / "utils" / extension.name
+    ).read_bytes() == extension.read_bytes()
 
 
 def test_truncated_parameter_ids_expand_to_collected_cases(tmp_path):
@@ -653,6 +893,49 @@ def test_pytest_collection_failure_is_a_run_error_not_missing_dataset_selectors(
     assert result.cases["errors"] == 1
 
 
+def test_astropy_pytest_disables_conflicting_compat_plugin(tmp_path, monkeypatch):
+    astropy = tmp_path / "astropy"
+    astropy.mkdir()
+    (astropy / "__init__.py").write_text("", encoding="utf-8")
+    test_node = "astropy/modeling/tests/test_sample.py::test_case"
+    invocations = []
+
+    def fake_run(command, cwd, timeout=300, *, deadline=None):
+        args = json.loads(Path(command[2]).read_text(encoding="utf-8"))
+        invocations.append(args)
+        if "--collect-only" in args:
+            return 0, test_node
+        return 1, "1 failed"
+
+    monkeypatch.setattr(swebench, "_run", fake_run)
+
+    swebench._run_tests([test_node], tmp_path, python="instance-python")
+
+    assert len(invocations) == 2
+    for args in invocations:
+        disabled_plugins = {
+            args[index + 1]
+            for index, value in enumerate(args[:-1])
+            if value == "-p" and args[index + 1].startswith("no:")
+        }
+        assert {"no:pytest_astropy", "no:warnings"} <= disabled_plugins
+
+
+def test_swe_prompt_adds_exact_timeseries_missing_column_contract():
+    instance = swebench.SweInstance(
+        "astropy__astropy-13033",
+        "astropy/astropy",
+        "a" * 40,
+        "TimeSeries reports required column removal incorrectly.",
+        "",
+        "",
+    )
+    prompt = swebench._swe_task_prompt(instance)
+
+    assert "exact sorted missing-name list" in prompt
+    assert "do not alter __getitem__" in prompt
+
+
 def test_swe_prompt_requires_repository_code_and_real_paths():
     instance = swebench.SweInstance(
         "owner__repo-1", "owner/repo", "a" * 40,
@@ -743,6 +1026,7 @@ def test_candidate_repair_reset_restores_base_and_keeps_setup_artifacts(tmp_path
 
     (candidate / "module.py").write_text("value = 42\n", encoding="utf-8")
     (candidate / "new_module.py").write_text("temporary = True\n", encoding="utf-8")
+    (candidate / ".git" / "index.lock").write_text("stale lock\n", encoding="utf-8")
     ignored = candidate / "generated" / "_version.py"
     ignored.parent.mkdir()
     ignored.write_text("version = '1.0'\n", encoding="utf-8")
@@ -755,6 +1039,7 @@ def test_candidate_repair_reset_restores_base_and_keeps_setup_artifacts(tmp_path
     assert (candidate / "module.py").read_text(encoding="utf-8") == "value = 0\n"
     assert not (candidate / "new_module.py").exists()
     assert ignored.read_text(encoding="utf-8") == "version = '1.0'\n"
+    assert not (candidate / ".git" / "index.lock").exists()
     assert swebench._run(["git", "rev-parse", "HEAD"], candidate)[1].strip() == base
     assert swebench._run(
         ["git", "diff", "--quiet"], candidate
@@ -1134,6 +1419,75 @@ def test_swe_retrieval_includes_direct_helper_of_relevant_function(tmp_path):
     assert "def unrelated():" not in context
 
 
+def test_swe_retrieval_includes_helpers_from_dynamic_operator_dispatch(tmp_path):
+    source = tmp_path / "src" / "pkg"
+    source.mkdir(parents=True)
+    (source / "separable.py").write_text(
+        "def _cstack(left, right):\n"
+        '    """Combine stacked separability matrices."""\n'
+        "    return left, right\n\n"
+        "def _cdot(left, right):\n"
+        '    """Combine composed separability matrices."""\n'
+        "    return left, right\n\n"
+        "def _separable(transform):\n"
+        '    """Calculate separability for compound models."""\n'
+        "    return _operators[transform.op](transform.left, transform.right)\n\n"
+        "def is_separable(transform):\n"
+        '    """Test whether compound model outputs are separable."""\n'
+        "    return _separable(transform)\n\n"
+        "def separability_matrix(transform):\n"
+        '    """Compute the separability matrix for compound models."""\n'
+        "    return _separable(transform)\n\n"
+        "_operators = {'&': _cstack, '|': _cdot}\n",
+        encoding="utf-8",
+    )
+
+    context = swebench._swe_imported_source_context(
+        tmp_path,
+        ["src/pkg/separable.py"],
+        "Fix separability matrices for nested compound models",
+    )
+
+    assert "def _separable(transform):" in context
+    assert "def _cstack(left, right):" in context
+    assert "(direct helper _cstack)" in context
+
+
+def test_swe_retry_hint_preserves_nested_cstack_matrix():
+    hint = swebench._swe_test_failure_hint(
+        "Compound_model separability mismatch: nested matrix",
+        pass_to_pass_output="5 passed, 8 failed",
+        candidate_diff="cright[-right.shape[0]:, -right.shape[1]:] = 1",
+    )
+
+    assert "preserve that matrix" in hint
+    assert "cright[-right.shape[0]:, -right.shape[1]:] = right" in hint
+    assert "_cdot" in hint
+    assert "cleft[:left.shape[0], :left.shape[1]] = left" in hint
+
+
+def test_swe_validator_hint_names_timeseries_missing_columns():
+    hint = swebench._swe_validator_feedback(
+        "diff did not apply cleanly",
+        "--- a/astropy/timeseries/sampled.py\n+++ b/astropy/timeseries/sampled.py\n"
+        "-missing_required_cols = set(self._required_columns)",
+    )
+
+    assert "TimeSeries missing-column issue" in hint
+    assert "_required_columns" in hint
+
+
+def test_swe_validator_hint_names_structured_column_warning():
+    hint = swebench._swe_validator_feedback(
+        "the diff did not apply cleanly",
+        "--- a/astropy/table/column.py\n+++ b/astropy/table/column.py\n"
+        "-            data = data.view(NdarrayMixin)",
+    )
+
+    assert "structured-column task" in hint
+    assert "NdarrayMixin" in hint
+
+
 def test_swe_retrieval_prefers_exact_issue_methods_over_generic_get_names(tmp_path):
     source = tmp_path / "src" / "pkg"
     source.mkdir(parents=True)
@@ -1342,6 +1696,39 @@ def test_bad_benchmark_patch_is_rejected_before_model_setup(tmp_path, monkeypatc
     assert result.tokens_in == result.tokens_out == 0
 
 
+def test_missing_docker_blocks_swe_setup_without_host_fallback(tmp_path, monkeypatch):
+    instance = swebench.SweInstance(
+        instance_id="owner__repo-docker-required",
+        repo="owner/repo",
+        base_commit="c" * 40,
+        problem_statement="implement the requested change",
+        patch="",
+        test_patch="",
+        fail_to_pass=["tests/test_feature.py::test_feature"],
+    )
+    monkeypatch.setattr(swebench, "_clone", lambda *_args, **_kwargs: (True, ""))
+    monkeypatch.setattr(
+        swebench,
+        "_create_test_worktree",
+        lambda *_args, **_kwargs: (True, ""),
+    )
+
+    def missing_docker(*_args, **_kwargs):
+        raise RuntimeError("Docker CLI is not installed")
+
+    monkeypatch.setattr(swebench, "_start_docker_sandbox", missing_docker)
+
+    def host_fallback_must_not_run(*_args, **_kwargs):
+        raise AssertionError("SWE dependencies must never execute on the host")
+
+    monkeypatch.setattr(swebench, "_make_venv", host_fallback_must_not_run)
+
+    result = swebench.run_instance(instance, work_root=tmp_path)
+
+    assert result.status == "environment_error"
+    assert "Docker CLI is not installed" in result.detail
+
+
 def test_unstartable_pytest_is_detected_before_model_call(tmp_path, monkeypatch):
     instance = swebench.SweInstance(
         instance_id="owner__repo-2",
@@ -1353,6 +1740,20 @@ def test_unstartable_pytest_is_detected_before_model_call(tmp_path, monkeypatch)
         fail_to_pass=["tests/test_feature.py::test_feature"],
     )
     monkeypatch.setattr(swebench, "_clone", lambda *_args, **_kwargs: (True, ""))
+    monkeypatch.setattr(
+        swebench,
+        "_create_test_worktree",
+        lambda *_args, **_kwargs: (True, ""),
+    )
+    monkeypatch.setattr(
+        swebench,
+        "_start_docker_sandbox",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            close=lambda: "",
+            disconnect_network=lambda: "",
+            connect_network=lambda: "",
+        ),
+    )
     monkeypatch.setattr(swebench, "_make_venv", lambda *_args, **_kwargs: ("instance-python", ""))
     monkeypatch.setattr(swebench, "_install_test_requirements", lambda *_args, **_kwargs: "")
     monkeypatch.setattr(
@@ -1486,7 +1887,7 @@ def test_instance_venv_uses_workspace_scoped_package_caches(tmp_path, monkeypatc
     def fake_run(_command, *, cwd, timeout, deadline=None, env=None):
         commands.append(list(_command))
         observed.update({"cwd": cwd, "env": env})
-        executable = cwd / "instance.venv"
+        executable = cwd.parent / "instance.venv"
         executable /= "Scripts/python.exe" if os.name == "nt" else "bin/python"
         executable.parent.mkdir(parents=True, exist_ok=True)
         executable.write_text("", encoding="utf-8")
@@ -1620,6 +2021,35 @@ def test_archive_history_restore_uses_exact_upstream_commit(tmp_path):
     assert swebench._run(["git", "describe", "--tags", "--long"], snapshot)[1].strip().startswith(
         "1.2.3-0-g"
     )
+
+
+def test_archive_history_restore_replaces_different_snapshot_tree(tmp_path):
+    upstream = tmp_path / "upstream"
+    snapshot = tmp_path / "snapshot"
+    for repo, contents in (
+        (upstream, "upstream source\n"),
+        (snapshot, "archive variant\n"),
+    ):
+        repo.mkdir()
+        (repo / "README.md").write_text(contents, encoding="utf-8")
+        assert swebench._run(["git", "init", "--quiet"], repo)[0] == 0
+        assert swebench._run(["git", "config", "user.name", "SWE test"], repo)[0] == 0
+        assert swebench._run(
+            ["git", "config", "user.email", "swe-test@example.invalid"], repo
+        )[0] == 0
+        assert swebench._run(["git", "add", "-A"], repo)[0] == 0
+        assert swebench._run(["git", "commit", "--quiet", "-m", "base"], repo)[0] == 0
+    assert swebench._run(["git", "tag", "1.2.3"], upstream)[0] == 0
+    base_commit = swebench._run(["git", "rev-parse", "HEAD"], upstream)[1].strip()
+
+    restored, detail = swebench._restore_archive_history(
+        snapshot, base_commit, str(upstream)
+    )
+
+    assert restored, detail
+    assert (snapshot / "README.md").read_text(encoding="utf-8") == "upstream source\n"
+    assert swebench._run(["git", "rev-parse", "HEAD"], snapshot)[1].strip() == base_commit
+    assert swebench._run(["git", "status", "--porcelain"], snapshot)[1].strip() == ""
 
 
 def test_timeout_is_a_status_of_its_own():

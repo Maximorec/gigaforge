@@ -312,8 +312,8 @@ does not exist in the repository), `render_check.py` (a stale copy of
 | `contrast_table.py` | prints the contrast table for all three surfaces; `--markdown` feeds `qa/REPORT.md` | `tests/test_report_numbers.py` |
 | `qml_render_audit.py` | renders Main.qml offscreen and reports the field colour actually painted | manual (needs PySide6) |
 | `probe_p0.py` | executable probes for the P0 findings, driving the real pipeline | manual |
-| `probe_gradability.py` | whether a SWE-bench instance can be graded in this sandbox | manual |
-| `dump_swe_diff.py` | runs one SWE-bench instance and dumps the model's diff verbatim | manual |
+| `probe_gradability.py` | whether a SWE-bench instance can be graded in Docker | manual |
+| `dump_swe_diff.py` | runs one Docker-isolated SWE-bench instance and dumps the model's diff verbatim | manual |
 | `make_icon.py` | regenerates `assets/gigaforge.ico` from the palette | manual |
 | `generate_watercolor_wash.py` | regenerates the QML watercolor texture | manual |
 

@@ -298,36 +298,11 @@ def goal(
     static_only: Annotated[bool, typer.Option("--static-only", help="Allow HTML goals to complete without a browser runtime.")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit the durable goal report as JSON.")] = False,
     report_out: Annotated[Optional[str], typer.Option("--report-out", help="Write the goal report as JSON to this path.")] = None,
-    review_proposal: Annotated[bool, typer.Option("--review-proposal", help="Review the exact verified Git proposal interactively before publication.")] = False,
 ) -> None:
     """Pursue a goal through repeated implementation, execution and repair cycles."""
     if resume and goal_id:
         _emit("use either --resume or --goal-id, not both", machine=as_json)
         raise typer.Exit(R.EXIT_USAGE)
-
-    # Proposal mode requires explicit operator review; never silently turn it
-    # into the ordinary direct-write Goal path or reuse a generic verifier.
-    from gigaforge.core.goal_proposal import load_policy
-    try:
-        proposal = load_policy()
-        if bool(proposal) != review_proposal:
-            raise ValueError("GIGAFORGE_GOAL_PROPOSAL and --review-proposal must be used together")
-        if proposal and static_only:
-            raise ValueError("proposal mode uses its explicit independent check contract")
-    except (ValueError, OSError, TypeError, KeyError) as exc:
-        typer.echo(f"goal configuration: {exc}", err=True)
-        raise typer.Exit(R.EXIT_USAGE)
-
-    def review(prompt: str) -> bool:
-        # Do not let control characters from source files spoof terminal UI.
-        import unicodedata
-        safe = ''.join(c if c in '\n\t' or unicodedata.category(c)[0] != 'C'
-                       else ascii(c)[1:-1] for c in prompt)
-        typer.echo(safe, err=True)
-        import sys
-        typer.echo("Create this Git proposal (not a checkout change)? [y/N]: ", nl=False, err=True)
-        # Read without Click's prompt echo, which can pollute --json stdout.
-        return sys.stdin.readline().strip().casefold() in {"y", "yes"}
 
     _build_pipeline(repo)
     runtime = state.get("runtime")
@@ -343,8 +318,7 @@ def goal(
             use_subagents=use_subagents,
             files=tuple(files or ()),
             budget_tokens=budget_tokens,
-            verifier=None if proposal else WorkspaceVerifier(require_browser=not static_only),
-            **({"approve": review} if proposal else {}),
+            verifier=WorkspaceVerifier(require_browser=not static_only),
         )
     except Exception as exc:  # noqa: BLE001 - keep a failed goal inspectable
         _emit(f"goal failed: {type(exc).__name__}: {exc}", machine=as_json)
@@ -375,11 +349,7 @@ def goal(
             _emit(f"  cycle {cycle.index} ({cycle.run_id}): pipeline={cycle.pipeline_accepted}")
             for check in (cycle.verification or {}).get("checks", []):
                 _emit(f"    {check['status']}: {check['name']} — {check['summary']}")
-        proposal_result = getattr(result, "proposal", None)
-        if proposal_result and proposal_result.get("status") == "published":
-            _emit(f"  published Git proposal: {proposal_result['ref']} ({proposal_result['commit']})")
-            _emit("  checkout unchanged")
-        elif result.published_files:
+        if result.published_files:
             _emit("  published: " + ", ".join(result.published_files))
         elif result.workspace_root and result.status != "completed":
             _emit(f"  isolated workspace kept for resume: {result.workspace_root}")
@@ -948,25 +918,19 @@ def smoke(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> 
         )
         typer.echo(f"[3/3] chat ok: {res.content!r} usage={res.usage}")
     except AuthError as e:
-        status = f" (HTTP {e.status})" if type(e.status) is int else ""
         typer.echo(
-            f"auth error: OAuth or API authentication failed{status}. "
-            "Check the selected credential and scope. For TLS trust, configure "
-            "GIGAFORGE_CA_CERT with the provider's verified CA bundle.",
+            f"auth error: {e}\n"
+            "hint: if hitting a TLS trust issue with the Sber corp CA, try "
+            "GIGAFORGE_TLS_VERIFY_OFF=1 (dev/test only — disables TLS verification).",
             err=True,
         )
-        raise typer.Exit(3) from None
+        raise typer.Exit(3) from e
     except UpstreamError as e:
-        status = f" (HTTP {e.status})" if type(e.status) is int else ""
-        typer.echo(f"upstream error: provider request failed{status}.", err=True)
-        raise typer.Exit(1) from None
+        typer.echo(f"upstream error: {e}", err=True)
+        raise typer.Exit(1) from e
     except Exception as e:
-        typer.echo(
-            f"error[{type(e).__name__}]: connectivity check failed. "
-            "Check the endpoint and CA bundle; certificate verification should stay on.",
-            err=True,
-        )
-        raise typer.Exit(1) from None
+        typer.echo(f"error[{type(e).__name__}]: {e}", err=True)
+        raise typer.Exit(1) from e
     finally:
         if rt is not None:
             rt.aclose()
@@ -1032,9 +996,6 @@ def bench(
         int,
         typer.Option("--repeats", "-k", help="Independent attempts per task (pass@k)."),
     ] = 1,
-    task_name: Annotated[
-        str, typer.Option("--task", help="Run only the named benchmark task.")
-    ] = "",
     live: Annotated[
         bool,
         typer.Option(
@@ -1042,13 +1003,13 @@ def bench(
             help="Use the real provider instead of the scripted fake (nightly).",
         ),
     ] = False,
+    task: Annotated[
+        str,
+        typer.Option("--task", help="Run only the fixture with this task name."),
+    ] = "",
     budget_tokens: Annotated[
         int,
-        typer.Option(
-            "--budget",
-            min=0,
-            help="Hard token budget per task; required with --live.",
-        ),
+        typer.Option("--budget", min=0, help="Hard token cap per live task."),
     ] = 0,
     baseline: Annotated[
         str,
@@ -1058,7 +1019,7 @@ def bench(
         ),
     ] = "",
 ) -> None:
-    """Run benchmark fixtures, optionally against the real provider.
+    """Run the offline benchmark suite across tasks.
 
     ``--out PATH`` writes the JSON report to a file and exits non-zero if any
     task failed, so CI can gate on the bench instead of parsing stdout.  The
@@ -1070,25 +1031,23 @@ def bench(
     cannot distinguish a harness that works every time from one that works four
     times in five, and that difference is the whole question.
 
-    ``--task`` selects one fixture.  Live runs require an explicit positive
-    ``--budget`` token cap for each task.
+    Live runs require an explicit positive ``--budget``; ``--task`` narrows the
+    run to one named fixture for focused debugging.
     """
     from gigaforge.bench import TASKS, BenchRunner, bench_report, bench_report_json
 
-    tasks = None
-    if task_name:
-        tasks = [fixture for fixture in TASKS if fixture.name == task_name]
-        if not tasks:
-            typer.echo(f"unknown benchmark task: {task_name}", err=True)
-            raise typer.Exit(code=2)
     if live and budget_tokens <= 0:
-        typer.echo("--live requires a positive --budget token limit", err=True)
-        raise typer.Exit(code=2)
-
+        raise typer.BadParameter("--budget must be positive when --live is enabled")
+    selected_tasks = None
+    if task:
+        selected_tasks = [fixture for fixture in TASKS if fixture.name == task]
+        if not selected_tasks:
+            choices = ", ".join(fixture.name for fixture in TASKS)
+            raise typer.BadParameter(f"unknown task {task!r}; choose from: {choices}")
     runner = BenchRunner(
         repeats=repeats,
         live=live,
-        tasks=tasks,
+        tasks=selected_tasks,
         budget_tokens=budget_tokens,
     )
     results = runner.run_all()
@@ -1170,6 +1129,9 @@ def swebench(
     keep: Annotated[
         bool, typer.Option("--keep", help="Keep the cloned repo for inspection.")
     ] = False,
+    timeout: Annotated[
+        int, typer.Option("--timeout", help="Wall-clock budget per instance in seconds.")
+    ] = 1800,
 ) -> None:
     """Run SWE-bench Verified instances against the real model.
 
@@ -1178,11 +1140,10 @@ def swebench(
     Verified is 500 real issues with maintainer-written tests: an instance
     passes only if FAIL_TO_PASS goes green and PASS_TO_PASS stays green.
 
-    No Docker: the repo is cloned at ``base_commit``, the model's diff is
-    applied, the maintainer's test patch is applied, and the named tests run
-    with the repo's own pytest.  An instance whose 2022 dependencies cannot be
-    installed here is reported as ``environment_error`` and excluded from the
-    pass rate rather than scored as a model failure.
+    Docker is required. Repository setup runs in a restricted per-instance
+    container, and its network is disconnected before pytest runs. Instances
+    whose dependencies cannot be installed are reported as ``environment_error``
+    and excluded from the pass rate rather than scored as model failures.
     """
     import json as _json
     from pathlib import Path
@@ -1207,7 +1168,12 @@ def swebench(
     def _progress(line: str) -> None:
         typer.echo(line, err=True)
 
-    results = run_swebench(instances, keep=keep, progress=_progress)
+    results = run_swebench(
+        instances,
+        keep=keep,
+        timeout_s=max(60, timeout),
+        progress=_progress,
+    )
     summary = summarise(results)
     payload = {"summary": summary, "results": [r.to_dict() for r in results]}
     if out:

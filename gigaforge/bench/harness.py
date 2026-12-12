@@ -48,6 +48,12 @@ class _NoTestCommand(Exception):
     """A fixture with no test command: its acceptance is the artifact check."""
 
 
+@dataclass(frozen=True)
+class _TestOutcome:
+    passed: bool
+    summary: str
+
+
 # --- Task fixtures ---------------------------------------------------------
 
 
@@ -1082,8 +1088,28 @@ class BenchRunner:
             provider = GigaClient(ClientConfig.from_env())
         client = SyncChatClient(provider)
 
+        def run_fixture_tests() -> _TestOutcome:
+            cmd = list(fixture.test_command)
+            if sys.platform == "win32" and cmd and cmd[0] == "python3":
+                cmd[0] = sys.executable
+            try:
+                proc = subprocess.run(
+                    cmd, cwd=repo, capture_output=True, text=True, timeout=60
+                )
+            except subprocess.TimeoutExpired:
+                return _TestOutcome(False, "fixture tests timed out after 60 seconds")
+            except OSError as exc:
+                return _TestOutcome(
+                    False, f"fixture test runner failed: {type(exc).__name__}: {exc}"
+                )
+            output = (proc.stdout or "") + (proc.stderr or "")
+            lines = [line.strip() for line in output.splitlines() if line.strip()]
+            summary = "\n".join(lines[-12:])[-1200:]
+            return _TestOutcome(proc.returncode == 0, summary or f"exit code {proc.returncode}")
+
         pipeline = TaskPipeline(config=cfg, client=client, firewall=firewall,
-                                indexer=indexer)
+                                indexer=indexer,
+                                test_runner=run_fixture_tests if fixture.test_command else None)
 
         started = time.monotonic()
         try:
@@ -1145,7 +1171,11 @@ class BenchRunner:
                                           text=True, timeout=60)
                     tests_passed = proc.returncode == 0
                     if not tests_passed:
-                        verify_error = (proc.stdout or proc.stderr or "")[-400:]
+                        output = (proc.stdout or "") + (proc.stderr or "")
+                        verify_error = (
+                            output[-400:].strip()
+                            or f"fixture tests exited with code {proc.returncode}"
+                        )
                 except _NoTestCommand:
                     tests_passed = False
                 except Exception as exc:  # noqa: BLE001 - best effort
@@ -1216,7 +1246,12 @@ class BenchRunner:
         return BenchResult(
             name=fixture.name,
             task=fixture.task,
-            success=bool(result.accepted) and artifact_ok and text_ok,
+            success=(
+                bool(result.accepted)
+                and artifact_ok
+                and text_ok
+                and (not fixture.test_command or tests_passed)
+            ),
             cache_hit=bool(result.cache_hit),
             llm_calls=llm_calls,
             # The adapter accumulates usage across calls; the fake keeps its own

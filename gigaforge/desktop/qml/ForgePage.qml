@@ -117,6 +117,7 @@ Item {
     }
     GlassCard {
         anchors.fill: parent
+        surface: themeTokens.jubileeTheme ? "#48091A27" : "transparent"
         inset: bridge.mode === "chat" ? 16 : 6
         ColumnLayout {
             anchors.fill: parent
@@ -133,7 +134,7 @@ Item {
                     active: root.host.activePage === "forge"
                     energy: root.host.organismEnergy
                     organismState: root.host.organismState
-                    motionEnabled: bridge.motionEnabled
+                    motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
                     accent: root.host.organismAccent
                     secondary: root.host.organismSecondary
                     Accessible.name: root.host.tr("GigaCore · ", "GigaCore · ")
@@ -686,7 +687,7 @@ Item {
                                 accent: themeTokens.aqua
                                 secondary: themeTokens.cobalt
                                 active: bridge.motionEnabled
-                                motionEnabled: bridge.motionEnabled
+                                motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
                             }
                         }
                         ColumnLayout {

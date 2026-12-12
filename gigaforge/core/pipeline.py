@@ -73,8 +73,6 @@ from .strategies import (
 from .trace import Tracer
 from .pipeline_helpers import (  # noqa: F401 - preserve pipeline's helper import surface
     _added_function_definitions,
-    _account_child_usage,
-    _child_usage_payload,
     _allocate_subagent_budget,
     _broken_anchors,
     _citations_from,
@@ -130,7 +128,7 @@ def _agent_action_display(action_record: Mapping[str, Any]) -> dict[str, Any] | 
     raw_input = str(action_record.get("action_input") or "").strip()
     observation = str(action_record.get("observation") or "").strip()
     payload: Mapping[str, Any] = {}
-    if name in {"write_file", "edit_file", "read_range"}:
+    if name in {"write_file", "edit_file"}:
         try:
             import json
 
@@ -168,10 +166,8 @@ def _agent_action_display(action_record: Mapping[str, Any]) -> dict[str, Any] | 
         detail = ""
     else:
         action_type = "tool"
-        if name in {"read_file", "read_structure", "read_range"}:
+        if name in {"read_file", "read_structure"}:
             detail = f"Read {path}" if path else "Read project structure"
-        elif name == "search_context":
-            detail = "Ranked repository context search"
         elif name in {"grep", "web_search"}:
             detail = raw_input[:240]
         else:
@@ -674,7 +670,7 @@ class TaskPipeline:
         index: Any = None,
         indexer: Any = None,
         git: Any = None,
-        test_runner: Optional[Callable[[str], str]] = None,
+        test_runner: Callable[[], Any] | None = None,
         sleeper: Optional[Callable[[float], None]] = None,
         plan_strategy: Optional[PlanStrategy] = None,
         review_strategy: Optional[ReviewStrategy] = None,
@@ -952,7 +948,7 @@ class TaskPipeline:
                 name="fix",
                 fn=self._node_fix,
                 requires=("proposal", "validation"),
-                provides=("fix_report", "fixed_diff"),
+                provides=("fix_report", "fixed_diff", "fixed_validation"),
                 retries=0,
                 description="bounded repair loop when the proposal was rejected",
             ),
@@ -979,10 +975,11 @@ class TaskPipeline:
             NodeSpec(
                 name="settle",
                 fn=self._node_settle,
-                requires=("proposal", "validation", "fix_report", "review_verdict", "repair_report"),
+                requires=("proposal", "validation", "fixed_validation", "fix_report",
+                          "review_verdict", "repair_report"),
                 provides=("final_diff", "accepted", "changed_files",
                           "answer", "answer_citations", "answer_searched",
-                          "answer_reason"),
+                          "answer_reason", "acceptance_reason"),
                 retries=0,
                 description="join node: pick the diff that won, then apply the review veto",
             ),
@@ -1794,8 +1791,6 @@ class TaskPipeline:
             worktree=root,
             index=self.index,
             sandbox=sandbox,
-            actor_role=getattr(self, "_cognitive_actor_role", "agent"),
-            collective=getattr(self, "_collective_endpoint", None),
         )
         return runner
 
@@ -2646,21 +2641,70 @@ class TaskPipeline:
             return ""
 
         child_budget_overruns: list[dict[str, Any]] = []
-        incomplete_usage: list[str] = []
         for spec, result in zip(specs, results, strict=True):
-            report = _account_child_usage(ctx.state, result)
-            if not report["usage_reported"]:
-                incomplete_usage.append(spec.name)
-            if spec.budget_tokens and report["tokens"] > spec.budget_tokens:
-                child_budget_overruns.append({"name": spec.name, "tokens": report["tokens"],
-                                              "budget_tokens": spec.budget_tokens})
-        if incomplete_usage:
-            ctx.extras["subagent_usage_unconfirmed"] = incomplete_usage
-            ctx.state.note_degraded(what="subagent_usage",
-                                    why="one or more child usage ledgers are missing or inconsistent",
-                                    where="subagents")
-            self._event("pipeline.subagents_usage_unconfirmed", run_id=ctx.run_id,
-                        children=incomplete_usage[:4])
+            if spec.budget_tokens:
+                child_tokens = max(0, int(getattr(result, "tokens", 0) or 0))
+                if child_tokens > spec.budget_tokens:
+                    child_budget_overruns.append(
+                        {
+                            "name": spec.name,
+                            "tokens": child_tokens,
+                            "budget_tokens": spec.budget_tokens,
+                        }
+                    )
+
+            observed_tokens = 0
+            observed_calls = 0
+            child_usage = getattr(result, "phase_usages", {}) or {}
+            child_costs = getattr(result, "phase_cost_micros", {}) or {}
+            if isinstance(child_usage, Mapping):
+                for phase, usage in child_usage.items():
+                    if not isinstance(usage, Mapping):
+                        continue
+                    phase_name = str(phase)
+                    bucket = ctx.state.phase_usages.setdefault(
+                        phase_name,
+                        {
+                            "prompt_tokens": 0,
+                            "completion_tokens": 0,
+                            "total_tokens": 0,
+                            "calls": 0,
+                        },
+                    )
+                    for key in ("prompt_tokens", "completion_tokens", "total_tokens", "calls"):
+                        value = max(0, int(usage.get(key, 0) or 0))
+                        bucket[key] = int(bucket.get(key, 0) or 0) + value
+                    observed_tokens += max(0, int(usage.get("total_tokens", 0) or 0))
+                    observed_calls += max(0, int(usage.get("calls", 0) or 0))
+                    if isinstance(child_costs, Mapping):
+                        phase_cost = max(0, int(child_costs.get(phase, 0) or 0))
+                        if phase_cost:
+                            ctx.state.phase_cost_micros[phase_name] = (
+                                int(ctx.state.phase_cost_micros.get(phase_name, 0))
+                                + phase_cost
+                            )
+
+            reported_tokens = max(0, int(getattr(result, "tokens", 0) or 0))
+            reported_calls = max(0, int(getattr(result, "calls", 0) or 0))
+            untracked_tokens = max(0, reported_tokens - observed_tokens)
+            untracked_calls = max(0, reported_calls - observed_calls)
+            if untracked_tokens or untracked_calls:
+                bucket = ctx.state.phase_usages.setdefault(
+                    "subagents",
+                    {
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                        "calls": 0,
+                    },
+                )
+                bucket["total_tokens"] = (
+                    int(bucket.get("total_tokens", 0)) + untracked_tokens
+                )
+                bucket["calls"] = int(bucket.get("calls", 0)) + untracked_calls
+            ctx.state.cost_micros += max(
+                0, int(getattr(result, "cost_micros", 0) or 0)
+            )
 
         if child_budget_overruns:
             ctx.extras["subagent_budget_overrun"] = child_budget_overruns
@@ -3656,16 +3700,16 @@ class TaskPipeline:
         """
         if not ctx.extras.get("self_debug", True):
             return {}
-        config = getattr(getattr(self, "firewall", None), "config", None)
         root = self._repo_root()
         changed = [str(p) for p in (getattr(validation, "changed_files", []) or [])]
         if not changed:
             return {}
         try:
-            from gigaforge.sandbox.allowlist import DEFAULT_ALLOWLIST
+            from gigaforge.core.sync_adapter import _shared_runner
+            from gigaforge.sandbox.allowlist import ALLOWED
             from gigaforge.sandbox.executor import SandboxExecutor
 
-            sandbox = SandboxExecutor(worktree=root, allowlist=DEFAULT_ALLOWLIST)
+            sandbox = SandboxExecutor(worktree=root, allowlist=ALLOWED)
         except Exception as exc:  # noqa: BLE001 - tools are optional
             return {"error": f"sandbox unavailable: {exc}"}
 
@@ -3676,28 +3720,33 @@ class TaskPipeline:
             if not path.is_file() or path.suffix.lower() != ".py":
                 continue
             try:
-                result = sandbox.run_lint(path)
+                result = _shared_runner().submit(sandbox.run_lint(path))
             except Exception as exc:  # noqa: BLE001
                 lint_errors.append(f"{rel}: {exc}")
                 continue
             text = str(getattr(result, "stdout", "") or "") + str(
                 getattr(result, "stderr", "") or "")
+            if not text.strip():
+                text = str(getattr(result, "raw_output", "") or "")
             if getattr(result, "returncode", 0) not in (0, None) and text.strip():
                 lint_errors.append(f"{rel}: {text.strip()[:400]}")
         if lint_errors:
             findings["lint_errors"] = lint_errors[:4]
         try:
-            tests = sandbox.run_tests()
+            tests = _shared_runner().submit(sandbox.run_tests())
             code = getattr(tests, "returncode", None)
             # pytest exit codes: 0 = passed, 1 = failed, 2 = interrupted,
             # 4 = usage error, 5 = nothing collected.  Only 1 means "the suite ran
             # and rejected the change"; treating 4/5 as failure would mark every
             # repository without tests as broken.
-            if code == 1:
+            if code not in (0, None, 5):
+                output = str(getattr(tests, "stdout", "") or "") + str(
+                    getattr(tests, "stderr", "") or "")
+                if not output.strip():
+                    output = str(getattr(tests, "raw_output", "") or "")
                 findings["tests_failed"] = (
-                    str(getattr(tests, "stdout", "") or "")[-800:]
-                    + str(getattr(tests, "stderr", "") or "")[-400:]
-                ).strip()[:1200]
+                    output[-1200:].strip() or f"pytest exited with code {code}"
+                )
             elif code == 0:
                 findings["tests_passed"] = True
         except Exception as exc:  # noqa: BLE001 - no test suite is not an error
@@ -3879,9 +3928,17 @@ class TaskPipeline:
                         reason="the test suite failed after applying the change: "
                                + str(getattr(outcome, "summary", "") or "")[:600],
                     )}
-            except Exception as exc:  # noqa: BLE001 - a missing runner is not a failure
+            except Exception as exc:  # noqa: BLE001 - fail closed when tests cannot run
                 self._event("pipeline.test_gate_error", run_id=ctx.run_id,
                             error=str(exc)[:200])
+                from .contracts import ValidateResult as _VR
+
+                return {"validation": _VR(
+                    accepted=False,
+                    applied=bool(getattr(result, "applied", False)),
+                    changed_files=list(getattr(result, "changed_files", []) or []),
+                    reason=f"test gate could not run: {type(exc).__name__}: {exc}"[:600],
+                )}
         return {"validation": result}
 
     def _repair_goal_contract(
@@ -4023,17 +4080,22 @@ class TaskPipeline:
                 self_debug["react"] = "repaired in one observation loop"
                 return {"fix_report": {"iterations": 1, "self_debug": self_debug,
                                        "verdict": "repaired via react"},
-                        "fixed_diff": react_fix}
+                        "fixed_diff": react_fix, "fixed_validation": validation}
 
         contract_repair = self._repair_goal_contract(ctx, validation)
         if contract_repair is not None:
-            return contract_repair
+            return {**contract_repair, "fixed_validation": validation}
 
         if validation is not None and validation.accepted:
             return {"fix_report": {"skipped": "validation already accepted",
                                    "iterations": 0,
                                    "self_debug": self_debug},
-                    "fixed_diff": ""}
+                    "fixed_diff": (
+                        loop_result.diff
+                        if loop_result is not None and loop_result.accepted
+                        else ""
+                    ),
+                    "fixed_validation": validation}
 
         if loop_result is not None:
             # The loop already spent its budget inside ``act``; report it rather
@@ -4062,14 +4124,58 @@ class TaskPipeline:
                     approve=ctx.extras.get("approve"),
                 )
                 report["test_repair"] = repaired.to_dict()
+                fixed_validation = validation
+                if not repaired.accepted:
+                    ctx.extras["test_repair_error"] = (
+                        str(repaired.reason or "")[:600]
+                        or "test repair was rejected"
+                    )
+                if repaired.accepted and self.test_runner is not None:
+                    repair_validation = next(
+                        (
+                            item.validate for item in reversed(repaired.iterations)
+                            if getattr(item, "validate", None) is not None
+                        ),
+                        None,
+                    )
+                    changed_files = list(
+                        getattr(repair_validation, "changed_files", [])
+                        or getattr(validation, "changed_files", [])
+                        or []
+                    )
+                    from .contracts import ValidateResult as _VR
+
+                    try:
+                        verification = self.test_runner()
+                    except Exception as exc:  # noqa: BLE001 - a failed gate must stay red
+                        passed = False
+                        summary = f"{type(exc).__name__}: {exc}"
+                    else:
+                        passed = bool(getattr(verification, "passed", True))
+                        summary = str(getattr(verification, "summary", "") or "")
+                    fixed_validation = _VR(
+                        accepted=passed,
+                        applied=True,
+                        changed_files=changed_files,
+                        reason="" if passed else "test suite failed after repair: " + summary[:600],
+                    )
+                    report["test_repair_verification"] = {
+                        "passed": passed,
+                        "summary": summary[:600],
+                    }
+                    if not passed:
+                        ctx.extras["test_repair_error"] = fixed_validation.reason
                 return {"fix_report": report,
-                        "fixed_diff": repaired.diff if repaired.accepted else ""}
+                        "fixed_diff": repaired.diff if repaired.accepted else "",
+                        "fixed_validation": fixed_validation}
             return {"fix_report": report,
-                    "fixed_diff": loop_result.diff if loop_result.accepted else ""}
+                    "fixed_diff": loop_result.diff if loop_result.accepted else "",
+                    "fixed_validation": validation}
 
         diff = getattr(inputs.get("proposal"), "diff", "") or ""
         if not diff or self.router is None:
-            return {"fix_report": {"skipped": "nothing to repair"}, "fixed_diff": ""}
+            return {"fix_report": {"skipped": "nothing to repair"}, "fixed_diff": "",
+                    "fixed_validation": validation}
 
         def propose(phase: str, prompt_text: str, iteration: int, hint: str) -> ProposeResult:
             text = self._ask(phase, prompt_text, ctx)
@@ -4080,7 +4186,16 @@ class TaskPipeline:
             max_iterations=int(ctx.extras.get("max_fix_iterations") or 0) or None,
             dry_run=bool(ctx.extras.get("dry_run")), run_id=ctx.run_id,
         )
-        return {"fix_report": result.to_dict(), "fixed_diff": result.diff if result.accepted else ""}
+        fixed_validation = (
+            result.iterations[-1].validate
+            if result.accepted and result.iterations and result.iterations[-1].validate
+            else validation
+        )
+        return {
+            "fix_report": result.to_dict(),
+            "fixed_diff": result.diff if result.accepted else "",
+            "fixed_validation": fixed_validation,
+        }
 
     @staticmethod
     def _winning_diff(inputs: Mapping[str, Any]) -> str:
@@ -4289,7 +4404,7 @@ class TaskPipeline:
         }}
 
     def _node_settle(self, ctx: RunContext, inputs: Mapping[str, Any]) -> Mapping[str, Any]:
-        validation = inputs.get("validation")
+        validation = inputs.get("fixed_validation") or inputs.get("validation")
         final = self._winning_diff(inputs)
         # The repair node rewrote files on disk after the diff was computed.
         # ``final_diff`` must describe the tree that exists, not the tree that
@@ -4327,6 +4442,7 @@ class TaskPipeline:
                 "final_diff": "",
                 "answer": answer,
                 "answer_reason": answer_reason,
+                "acceptance_reason": answer_reason if not validated else "",
                 "answer_citations": list(ctx.extras.get("answer_citations") or []),
                 "answer_searched": bool(ctx.extras.get("answer_searched")),
             }
@@ -4465,13 +4581,20 @@ class TaskPipeline:
         self._event("pipeline.settle", run_id=ctx.run_id, accepted=accepted,
                     diff_chars=len(final), files=len(changed),
                     reviewed=bool(verdict), review_rejected=review_rejected)
+        acceptance_reason = ""
+        if not accepted:
+            acceptance_reason = str(
+                ctx.extras.get("test_repair_error")
+                or getattr(validation, "reason", "")
+                or ""
+            )[:600]
         return {
             "final_diff": final, "accepted": accepted, "changed_files": changed,
             # Declared in ``provides``, so they must be returned on every path.
             # Empty here: this is a diff-producing run, and an empty answer is
             # the honest value for it.
             "answer": "", "answer_citations": [], "answer_searched": False,
-            "answer_reason": "",
+            "answer_reason": "", "acceptance_reason": acceptance_reason,
         }
 
     def _check_code_contract(self, ctx: RunContext, changed: Sequence[str]) -> list[str]:
@@ -5154,6 +5277,7 @@ class TaskPipeline:
         prompt_key = prompt
         prompt = self._with_phase_skills(ctx, phase, prompt)
         messages = ctx.state.messages(extra=[{"role": "user", "content": prompt}])
+        max_tokens = self._max_output_tokens(phase, messages, ctx)
         # The decision ladder answers the question the router does not: should
         # this step buy a model at all, and if so how expensive one.  It was
         # built, exported, tested — and never called from the product, so every
@@ -5170,8 +5294,6 @@ class TaskPipeline:
         # same question twice is the same prompt against the same context, and
         # repeating it at the same level produces the same answer.
         attempt, repeats = self._note_phase_attempt(ctx, phase, prompt_key, attempt)
-        request_messages = self._body_messages(phase, messages, ctx, attempt=attempt)
-        max_tokens = self._max_output_tokens(phase, request_messages, ctx)
         # Ask the registry whether *this* phase, for *this* prompt, has a
         # deterministic implementation.  A handler that cannot serve the input
         # declines (``can_serve``), so "a handler exists" never becomes "skip the
@@ -5224,7 +5346,7 @@ class TaskPipeline:
             level = None
         result = self.router.complete(
             phase,
-            request_messages,
+            messages,
             ctx=ctx,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -5257,9 +5379,6 @@ class TaskPipeline:
                         ),
                     },
                 ]
-                continuation_messages = self._body_messages(
-                    phase, continuation_messages, ctx, attempt=attempt
-                )
                 try:
                     continuation_limit = self._max_output_tokens(
                         phase, continuation_messages, ctx
@@ -5291,39 +5410,6 @@ class TaskPipeline:
                 if not self._is_truncated_completion(finish_reason):
                     break
         return answer
-
-    def _body_messages(self, phase: str, messages: Sequence[Any], ctx: RunContext,
-                       *, attempt: int) -> list[Any]:
-        """Attach fresh telemetry before estimating this request's token cost."""
-        import os
-        from gigaforge.cognitive_body import attach_frame, body_mode, workflow_frame
-
-        mode = body_mode(os.environ.get("GIGAFORGE_COGNITIVE_BODY"))
-        if mode == "off":
-            return list(messages)
-        cap = int(ctx.extras.get("budget_tokens") or 0)
-        remaining_fn = getattr(self.router, "remaining", None)
-        phase_remaining = remaining_fn(phase) if callable(remaining_fn) else {}
-        collective = None
-        endpoint = getattr(ctx, "collective", None) or getattr(self, "_collective_endpoint", None)
-        if endpoint is not None:
-            from gigaforge.collective import frame_snapshot
-            snapshot = frame_snapshot(endpoint, self.config.repo_root)
-            self._event("pipeline.collective", run_id=ctx.run_id, phase=phase,
-                        mode=endpoint.mode, hint_count=len(snapshot["hints"]),
-                        **{k:v for k,v in snapshot.items() if k != "hints"})
-            if endpoint.mode == "active":
-                collective = snapshot
-        frame = workflow_frame(
-            phase=phase, node=ctx.node, actor_role=getattr(self, "_cognitive_actor_role", "agent"),
-            task_remaining=max(0, cap - ctx.state.total_tokens()) if cap else None,
-            phase_remaining=phase_remaining if isinstance(phase_remaining, Mapping) else {},
-            attempt=attempt, contract_unmet=len(ctx.extras.get("contract_unmet") or ()),
-            collective=collective,
-        )
-        self._event("pipeline.body_frame", run_id=ctx.run_id, phase=phase,
-                    mode=mode, digest=frame.digest, chars=len(frame.text))
-        return attach_frame(list(messages), frame if mode == "active" else None)
 
     def _max_output_tokens(
         self, phase: str, messages: Sequence[Any], ctx: RunContext
@@ -5516,6 +5602,9 @@ class TaskPipeline:
                     str(item) for item in unmet[:6]
                 )
                 error = f"{contract_reason}; {error}" if error and error != "ok" else contract_reason
+        acceptance_reason = str(artifacts.get("acceptance_reason") or "").strip()
+        if not error and not bool(artifacts.get("accepted")) and acceptance_reason:
+            error = acceptance_reason
         if not error and not bool(artifacts.get("accepted")):
             review = artifacts.get("review_verdict") or {}
             if (str(review.get("verdict") or "") == "reject"
@@ -5757,9 +5846,7 @@ class TaskPipeline:
 
             with ThreadPoolExecutor(max_workers=workers,
                                     thread_name_prefix="section") as pool:
-                from gigaforge.economy import submit_scoped
-                jobs = [submit_scoped(pool, build_section, section) for section in to_build]
-                outcomes = [job.result() for job in jobs]
+                outcomes = list(pool.map(build_section, to_build))
         else:
             outcomes = [build_section(section) for section in to_build]
 
@@ -5888,8 +5975,6 @@ class TaskPipeline:
             indexer=None,
             test_runner=child_test_runner,
         )
-        child._cognitive_actor_role = "subagent"
-        child._collective_endpoint = ctx.collective
         try:
             result = child.run(
                 self._child_goal(spec),
@@ -5909,11 +5994,6 @@ class TaskPipeline:
             "diff": result.final_diff,
             "summary": result.summary,
             "error": result.error,
-            **_child_usage_payload({"tokens": result.tokens, "calls": result.calls,
-                                    "cost_micros": result.cost_micros,
-                                    "phase_usages": result.phase_usages,
-                                    "phase_cost_micros": result.phase_cost_micros,
-                                    "usage_reported": True}),
         }
 
     def _child_goal(self, spec: SubAgentSpec) -> str:

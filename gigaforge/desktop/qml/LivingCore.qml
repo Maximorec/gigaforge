@@ -1,16 +1,10 @@
 import QtQuick
 import QtQuick.Window
-import "photonic/anatomy.js" as Anatomy
 
 Item {
     id: root
 
     property real energy: 0.14
-    property real visualEmphasis: 1.0
-    opacity: Math.max(0.65, Math.min(1, visualEmphasis))
-    Behavior on visualEmphasis {
-        NumberAnimation { duration: root.animateCore ? 350 : 0; easing.type: Easing.OutCubic }
-    }
     property bool active: true
     property bool motionEnabled: true
     property string organismState: "awake"
@@ -18,9 +12,7 @@ Item {
     property color secondary: "#3B5BDB"
     property string logoSource: "../../assets/gigaforge-mark.png"
     property real glowPulse: organismState === "completed" ? 0.36 : animateCore ? 0.46 + 0.34 * breathWave : 0.46
-    readonly property real breathPhase: sharedClock && typeof Window.window.jubileeFieldPulse === "number"
-        ? (motionEnabled && active ? Window.window.jubileeFieldPulse : 0) : phase
-    readonly property real breathWave: 0.5 - 0.5 * Math.cos(breathPhase * 1.15)
+    readonly property real breathWave: 0.5 - 0.5 * Math.cos(phase * 1.15)
     property real localPhase: 0
     readonly property bool sharedClock: Window.window !== null && Window.window !== undefined
         && typeof Window.window.jubileeFieldPhase === "number"
@@ -31,59 +23,30 @@ Item {
 
     readonly property real boundedEnergy: Math.max(0, Math.min(1, energy))
     readonly property int orbitDuration: organismState === "attention" ? 5200
-        : organismState === "verifying" ? 7200
         : organismState === "executing" ? 6500
         : organismState === "exploring" ? 7600
         : organismState === "thinking" ? 10500
         : organismState === "completed" ? 13500
         : organismState === "dormant" ? 26000 : 18000
     readonly property int breathDuration: organismState === "attention" ? 850
-        : organismState === "verifying" ? 1050
         : organismState === "executing" ? 1300
         : organismState === "exploring" ? 1800
         : organismState === "thinking" ? 2500
         : organismState === "completed" ? 1700
         : organismState === "dormant" ? 6000 : 3500
     readonly property real glowRange: organismState === "attention" ? 0.24
-        : organismState === "verifying" ? 0.20
         : organismState === "executing" ? 0.22
         : organismState === "exploring" ? 0.18
         : organismState === "thinking" ? 0.15
         : organismState === "completed" ? 0.16 : 0.1
-    readonly property bool sculpted: !!Window.window && Window.window.sculptedAnatomy === true
-    readonly property string activity: sculpted && Window.window.semanticColorEnabled && Window.window.semanticActivity
-        ? String(Window.window.semanticActivity.activity || "neutral") : "neutral"
-    readonly property var targetShape: Anatomy.anatomyProfile(activity, organismState)
-    property real fold: targetShape[0]
-    property real twist: targetShape[1]
-    property real spread: targetShape[2]
-    property real complexity: targetShape[3]
-    Behavior on fold { NumberAnimation { duration: root.animateCore ? 520 : 0; easing.type: Easing.InOutSine } }
-    Behavior on twist { NumberAnimation { duration: root.animateCore ? 520 : 0; easing.type: Easing.InOutSine } }
-    Behavior on spread { NumberAnimation { duration: root.animateCore ? 520 : 0; easing.type: Easing.InOutSine } }
-    Behavior on complexity { NumberAnimation { duration: root.animateCore ? 520 : 0; easing.type: Easing.InOutSine } }
-    // Use the unidirectional pulse clock, not the reversing transport clock.
-    // Keep a local accumulated phase so pause and renderer switch do not reset it.
-    readonly property real sourcePhase: sharedClock && typeof Window.window.jubileeFieldPulse === "number"
-        ? Window.window.jubileeFieldPulse : localPhase
-    property real previousSourcePhase: 0
-    property real sculptPhase: 0
-    property real sculptTarget: 0
-    onSourcePhaseChanged: {
-        if (sculpted && animateCore)
-            sculptTarget += Anatomy.clockDelta(previousSourcePhase, sourcePhase)
-        previousSourcePhase = sourcePhase
-    }
-    onAnimateCoreChanged: if (!animateCore) sculptTarget = sculptPhase
-    Component.onCompleted: previousSourcePhase = sourcePhase
     readonly property bool hardwareRendering: GraphicsInfo.api !== GraphicsInfo.Software
         && GraphicsInfo.api !== GraphicsInfo.Null
         && GraphicsInfo.api !== GraphicsInfo.Unknown
     // On native multi-window RHI setups the shader can draw while status stays
     // Uncompiled; only an explicit shader error should activate the Canvas core.
     readonly property bool shaderFailed: coreShader.status === ShaderEffect.Error
-    readonly property bool useGpuCore: hardwareRendering && !shaderFailed && !sculpted
-    readonly property string rendererName: sculpted ? "Anima · Canvas 3D projection" : useGpuCore ? "Qt Quick GPU · QSB" : "Canvas 2D"
+    readonly property bool useGpuCore: hardwareRendering && !shaderFailed
+    readonly property string rendererName: useGpuCore ? "Qt Quick GPU · QSB" : "Canvas 2D"
     readonly property int graphicsApiCode: GraphicsInfo.api
     readonly property int shaderStatusCode: coreShader.status
     readonly property bool coreShaderVisible: coreShader.visible
@@ -143,19 +106,10 @@ Item {
     Canvas {
         id: aura
         anchors.fill: parent
-        opacity: root.sculpted ? 1 : 0.58 + root.glowPulse * root.glowRange
+        opacity: 0.58 + root.glowPulse * root.glowRange
         onPaint: {
             var ctx = getContext("2d")
             ctx.reset()
-            if (root.sculpted) {
-                Anatomy.drawCore(ctx, width, height, {
-                    phase: root.sculptPhase, energy: root.boundedEnergy,
-                    shape: [root.fold, root.twist, root.spread, root.complexity],
-                    accent: [root.accent.r, root.accent.g, root.accent.b],
-                    secondary: [root.secondary.r, root.secondary.g, root.secondary.b]
-                })
-                return
-            }
             var cx = width / 2
             var cy = height / 2
             var radius = Math.max(width, height) * 0.48
@@ -264,7 +218,7 @@ Item {
         objectName: "livingCoreGpu"
         anchors.fill: parent
         z: 1
-        visible: root.hardwareRendering && !root.sculpted
+        visible: root.hardwareRendering
         blending: true
         fragmentShader: Qt.resolvedUrl("shaders/living_core.frag.qsb")
         property real phase: root.phase
@@ -279,13 +233,6 @@ Item {
         function onEnergyChanged() { aura.requestPaint() }
         function onAccentChanged() { aura.requestPaint() }
         function onSecondaryChanged() { aura.requestPaint() }
-        function onSculptedChanged() { aura.requestPaint() }
-        function onSculptPhaseChanged() { if (root.sculpted && root.visible) aura.requestPaint() }
-        function onFoldChanged() { if (root.sculpted) aura.requestPaint() }
-        function onTwistChanged() { if (root.sculpted) aura.requestPaint() }
-        function onSpreadChanged() { if (root.sculpted) aura.requestPaint() }
-        function onComplexityChanged() { if (root.sculpted) aura.requestPaint() }
-        function onVisibleChanged() { if (root.visible) aura.requestPaint() }
     }
 
     Connections {
@@ -295,7 +242,6 @@ Item {
 
     Item {
         id: outerOrbit
-        visible: !root.sculpted
         width: parent.width * 0.86
         height: parent.height * 0.52
         anchors.centerIn: parent
@@ -314,7 +260,6 @@ Item {
 
     Item {
         id: innerOrbit
-        visible: !root.sculpted
         width: parent.width * 0.66
         height: parent.height * 0.38
         anchors.centerIn: parent
@@ -334,30 +279,26 @@ Item {
     Image {
         id: coreMark
         anchors.fill: parent
-        anchors.margins: root.sculpted ? Math.min(root.width, root.height) * 0.37 : 8
+        anchors.margins: 8
         z: 2
         source: root.logoSource
         sourceSize.width: 180
         sourceSize.height: 180
         fillMode: Image.PreserveAspectFit
         smooth: true
-        scale: root.sculpted ? 1 : root.animateCore ? 1 + (0.012 + root.boundedEnergy * 0.024) * root.breathWave : 1
+        scale: root.animateCore ? 1 + (0.012 + root.boundedEnergy * 0.024) * root.breathWave : 1
     }
 
     Timer {
         interval: 33
         repeat: true
-        running: root.animateCore && (root.sculpted || !root.sharedClock)
+        running: root.animateCore && !root.sharedClock
         onTriggered: {
-            if (!root.sharedClock) root.localPhase = (root.localPhase + 0.033) % 4096
-            // WebEngine reports at 100ms intervals. Ease the sampled phase at
-            // 30fps without extrapolating beyond confirmed clock updates.
-            if (root.sculpted && Math.abs(root.sculptTarget - root.sculptPhase) > 0.0001)
-                root.sculptPhase += (root.sculptTarget - root.sculptPhase) * (1 - Math.exp(-14 * 0.033))
+            root.localPhase = (root.localPhase + 0.033) % 4096
         }
     }
 
-    onPhaseChanged: if (!sculpted && !useGpuCore && active && visible) aura.requestPaint()
+    onPhaseChanged: if (!useGpuCore && active && visible) aura.requestPaint()
 
     onOrganismStateChanged: aura.requestPaint()
     onMotionEnabledChanged: aura.requestPaint()

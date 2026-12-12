@@ -15,8 +15,11 @@ Item {
     property bool motionEnabled: true
     property bool fieldActive: true
     property var visualSettings: ({})
+    property string workMode: ""
+    property bool typing: false
 
     readonly property bool animationActive: fieldActive && (!Window.window || Window.window.active)
+    readonly property real fieldPhase: livingField.phase
     readonly property string rendererName: livingField.rendererName
     readonly property int qualityPressure: livingField.loadPressure
     readonly property string qualityState: livingField.qualityState
@@ -90,5 +93,7 @@ Item {
         energyLevel: root.energyLevel
         stateColor: root.energyColor
         visualSettings: root.visualSettings
+        workMode: root.workMode
+        typing: root.typing
     }
 }
