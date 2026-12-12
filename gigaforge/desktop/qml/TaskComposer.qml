@@ -418,15 +418,15 @@ GlassCard {
             }
             placeholderText: root.host.lang === "en"
                 ? (bridge.mode === "chat"
-                    ? "Message… · type /goal to define an outcome"
+                    ? "Message… · /goal switches to Goal mode"
                     : bridge.mode === "agent"
                         ? "Describe a task for one development cycle…"
-                        : "State a goal — Goal verifies the result and keeps improving…")
+                        : "State the outcome and how to verify it…")
                 : (bridge.mode === "chat"
-                    ? "Сообщение… · введите /goal для постановки цели"
+                    ? "Сообщение… · /goal переключает в режим «Цель»"
                     : bridge.mode === "agent"
                         ? "Опишите задачу для одного цикла разработки…"
-                        : "Сформулируйте цель — Goal проверит результат и продолжит улучшения…")
+                        : "Опишите результат и как его проверить…")
             placeholderTextColor: themeTokens.ink3
             wrapMode: TextEdit.Wrap
             selectByMouse: true

@@ -711,35 +711,27 @@ def _engine(
     session_id: Optional[str] = None,
     offline: bool = False,
     repo: Optional[Path] = None,
+    commands_only: bool = False,
 ) -> ChatEngine:
-    """Build a chat engine whose backend drives the *real* composed pipeline.
+    """Chat never switches to a coding pipeline, including on startup failure."""
+    from gigaforge.ui.chat import default_engine, direct_engine
 
-    Previously this called ``default_engine`` without a pipeline, so the backend
-    built a ``TaskPipeline`` with no model client: slash commands worked and every
-    goal failed.  The engine now comes from the runtime, which owns the client.
-    """
-    from gigaforge.runtime import build_runtime
-    from gigaforge.ui.chat import default_engine
+    display = dict(session_id=session_id, prices=_prices(), default_model=state["model"])
+    # Building a runtime can probe a configured account. An offline demo
+    # or a local one-shot command must not even construct that runtime.
+    if offline:
+        return default_engine(store, offline=True, **display)
+    if commands_only:
+        return direct_engine(store, client=None, search=False, **display)
 
     try:
+        from gigaforge.runtime import build_runtime
+
         runtime = build_runtime(repo_root=str(repo) if repo else None)
-    except Exception:  # noqa: BLE001 - chat must still start (scripted/commands only)
-        runtime = None
-    if runtime is not None:
-        state["runtime"] = runtime
-        return runtime.chat_engine(
-            session_id=session_id,
-            prices=_prices(),
-            default_model=state["model"],
-            offline=offline,
-        )
-    return default_engine(
-        store,
-        session_id=session_id,
-        prices=_prices(),
-        default_model=state["model"],
-        offline=offline,
-    )
+    except Exception:  # noqa: BLE001 - preserve local commands, not a task fallback
+        return direct_engine(store, client=None, search=False, **display)
+    state["runtime"] = runtime
+    return runtime.chat_engine(mode="chat", **display)
 
 
 def _chat_engine(store: UiStore) -> Optional[ChatEngine]:
@@ -754,22 +746,36 @@ def chat(
     message: Annotated[Optional[str], typer.Option("--message", "-m", help="Send one message and exit (no REPL).")] = None,
     repo: Annotated[Optional[Path], typer.Option("--repo", "-r", help="Repository root to operate on (default: cwd).")] = None,
     session_id: Annotated[Optional[str], typer.Option("--session-id", help="Resume a specific transcript.")] = None,
-    offline: Annotated[bool, typer.Option("--offline", help="Use the scripted backend (no model calls).")] = False,
-    loop: Annotated[bool, typer.Option("--loop", help="Keep working through a goal queue (long-running mode).")] = False,
-    queue: Annotated[Optional[Path], typer.Option("--queue", help="Goal queue file for --loop (one goal per line).")] = None,
-    once: Annotated[bool, typer.Option("--once", help="With --loop: drain the queue and exit instead of watching it.")] = False,
-    max_goals: Annotated[int, typer.Option("--max-goals", help="With --loop: stop after N goals (0 = unlimited).")] = 0,
+    offline: Annotated[bool, typer.Option("--offline", help="Local simulation only: no model, search or task execution.")] = False,
+    # Recognise the former queue options to explain why they cannot safely be
+    # used with Chat. A model reply is not evidence that a task was completed.
+    loop: Annotated[bool, typer.Option("--loop", hidden=True)] = False,
+    queue: Annotated[Optional[Path], typer.Option("--queue", hidden=True)] = None,
+    once: Annotated[bool, typer.Option("--once", hidden=True)] = False,
+    max_goals: Annotated[Optional[int], typer.Option("--max-goals", hidden=True)] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Emit events as JSON lines.")] = False,
 ) -> None:
-    """Talk to the harness: type a goal, or a /command, and watch it work."""
-    store = _store()
-    engine = _engine(store, session_id=session_id, offline=offline, repo=repo)
-    if loop:
-        from gigaforge.ui.loop import run_queue
+    """Converse or use /mode and /help. For a project task use 'run' or 'goal'."""
+    if loop or queue is not None or once or max_goals is not None:
+        from gigaforge.ui.chat import ChatEvent
 
-        code = run_queue(engine, repo=repo, queue_path=queue, once=once,
-                         max_goals=max_goals, as_json=as_json, emit=_emit)
-        raise typer.Exit(code)
+        error = "Chat cannot execute a task queue. Use 'gigaforge run' or 'gigaforge goal' for one task."
+        if as_json:
+            R.write_machine(json.dumps(ChatEvent(kind="error", text=error).to_dict()))
+        else:
+            _emit(error)
+        raise typer.Exit(R.EXIT_USAGE)
+
+    if as_json and message is None:
+        _emit("--json requires --message", machine=True)
+        raise typer.Exit(R.EXIT_USAGE)
+    engine = _engine(
+        _store(repo),
+        session_id=session_id,
+        offline=offline,
+        repo=repo,
+        commands_only=message is not None and (not message.strip() or message.lstrip().startswith("/")),
+    )
     if message is not None:
         events = engine.handle(message)
         if as_json:
@@ -781,10 +787,9 @@ def chat(
                 line = render_event(event)
                 if line:
                     _emit(line)
+        if any(event.kind == "error" for event in events):
+            raise typer.Exit(R.EXIT_FAILED)
         return
-    if as_json:
-        _emit("--json requires --message", machine=True)
-        raise typer.Exit(R.EXIT_USAGE)
     run_repl(engine)
 
 

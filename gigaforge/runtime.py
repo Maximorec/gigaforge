@@ -529,34 +529,41 @@ class Runtime:
             isolated_runtime.aclose()
 
     def chat_engine(self, **kwargs: Any) -> Any:
-        """An engine bound to this runtime, in either verb.
-
-        ``mode="chat"`` answers a message; ``mode="agent"`` performs one
-        implementation cycle; ``mode="goal"`` executes, verifies and improves
-        across bounded cycles. All modes share this runtime's client and store.
-        """
+        """Select one explicit mode. A missing provider is not a successful demo."""
         from gigaforge.ui.chat import default_engine, direct_engine
 
-        mode = str(kwargs.pop("mode", "chat") or "chat").strip().lower()
-        if mode in {"agent", "task", "run", "goal"}:
-            if mode == "goal":
-                kwargs.setdefault("goal_mode", True)
-            kwargs.setdefault("offline", self.offline)
+        mode = str(kwargs.pop("mode", "chat")).strip().lower()
+        if mode in {"run", "task"}:
+            mode = "agent"
+        if mode not in {"chat", "agent", "goal"}:
+            raise ValueError("mode must be chat, agent or goal")
+        is_goal = mode == "goal"
+        if kwargs.pop("goal_mode", is_goal) is not is_goal:
+            raise ValueError("goal_mode conflicts with the selected mode")
+
+        if kwargs.pop("offline", False):
+            # Never carry a live model, search tool, approval or runner into a
+            # demo, even if the caller has an already-connected runtime.
+            display = {
+                key: kwargs[key]
+                for key in ("session_id", "chat_dir", "prices", "default_model")
+                if key in kwargs
+            }
+            return default_engine(self.store, offline=True, **display)
+
+        if mode in {"agent", "goal"}:
+            if not self.can_run:
+                raise RuntimeError(f"{mode} mode needs a model provider; no task was started")
             kwargs.setdefault("pipeline_factory", lambda: self.pipeline)
             kwargs.setdefault(
                 "goal_runner_factory",
                 lambda goal, **goal_kwargs: self.run_goal(goal, **goal_kwargs),
             )
-            return default_engine(self.store, config=self.core_config, **kwargs)
+            return default_engine(
+                self.store, config=self.core_config, goal_mode=is_goal, **kwargs
+            )
 
         model = str(kwargs.pop("model", "") or self._selected_model())
-        # ``offline`` is a pipeline concept: it selects the scripted backend for
-        # a *task* run.  The direct chat backend has no such switch — it either
-        # has a client or it does not — so the flag is dropped here rather than
-        # forwarded.  Forwarding it raised ``TypeError: unexpected keyword
-        # argument 'offline'`` on every ``gigaforge chat -m``, the second defect
-        # in the same never-exercised path.
-        kwargs.pop("offline", None)
         # ``default_model`` may arrive from the caller (the CLI passes the
         # window's selected model) and is also supplied here from the core
         # config.  Passing both raised ``TypeError: got multiple values for

@@ -11,6 +11,16 @@ const rows=q=>c.search(ix,q,60).rows;
 assert.equal(rows('')[0].value,'orchestrate');assert(rows('').every(x=>x.kind==='command'));
 assert.equal(rows('/')[0].value,'qml/Main.qml');assert.equal(rows('/ qml main').length,2);
 assert.equal(rows('/ tests main')[0].value,'tests/Main.qml');assert.equal(rows('/ navgtn')[0].value,'qml/Navigation.js');
+// A dirty editor may regain focus but cannot be replaced by another file.
+assert.equal(rows('/ qml main')[0].disabled,false);
+assert.equal(rows('/ tests main')[0].disabled,true);
+// Shells without knowledge search should permit a literal tilde in filenames.
+assert.equal(c.parse('~notes',['command','chat','file','agent']).query,'~notes');
+const actions=[{id:'help',kind:'command',title:'Сочетания клавиш'}];
+const invoice={id:'invoice',kind:'file',title:'Счёт 00001.txt',disabled:true};
+assert.equal(c.search(actions,'счет').rows[0].id,'help'); // abbreviation only
+const exact=c.search([...actions,invoice],'счет').rows;
+assert.equal(exact.length,1);assert.equal(c.nextEnabled(exact,-1,1),-1);
 assert.equal(rows('@ елка')[0].value,'a');assert.equal(rows('@ программа')[0].disabled,true);
 assert.equal(rows('# исследователь')[0].value,'researcher');assert.equal(rows('~ архитектура памяти')[0].value,'docs/architecture.md');assert.equal(rows('~ память системы')[0].value,'t');
 assert.equal(rows('> focus workspace')[0].value,'focusWorkspace');assert.equal(rows('/ missing').length,0);

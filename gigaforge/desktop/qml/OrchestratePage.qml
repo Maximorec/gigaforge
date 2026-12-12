@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "AgentEvidence.js" as Evidence
 
 Item {
     id: root
@@ -9,71 +10,42 @@ Item {
     property string language: bridge.language
     property real textScale: 1.0
     property int selectedStepIndex: -1
-    readonly property var selectedStep: selectedStepIndex >= 0 && selectedStepIndex < bridge.lastSteps.length
-        ? bridge.lastSteps[selectedStepIndex] : null
+    readonly property bool demoOnly: evidence.demo && runtimeAgents.length === 0
+    readonly property var measuredSteps: demoOnly ? [] : bridge.lastSteps
+    readonly property var selectedStep: selectedStepIndex >= 0 && selectedStepIndex < root.measuredSteps.length
+        ? root.measuredSteps[selectedStepIndex] : null
+    readonly property var evidence: Evidence.snapshot(bridge.events, bridge.agents, bridge.running)
+    readonly property int boundary: evidence.boundary
+    readonly property var runtimeAgents: evidence.participants
+    property string traceId: ""
+    readonly property var selectedAgent: runtimeAgents.find(function(agent) {
+        return agent.id === root.traceId
+    }) || null
+    readonly property var runtimeEvents: selectedAgent ? selectedAgent.trace
+        : evidence.events.filter(function(event) { return event.tag !== "pipeline.plan" }).reverse()
     readonly property var taskPlan: {
-        const events = bridge.events
-        let taskStart = -1
-        for (let index = 0; index < events.length; index++) {
-            const event = events[index] || ({})
-            if (event.kind === "command" && ((event.data || {}).role === "user"))
-                taskStart = index
-        }
-        for (let index = events.length - 1; index > taskStart; index--) {
-            const event = events[index] || ({})
-            const data = event.data || ({})
-            if (event.kind !== "step" || data.event !== "pipeline.plan")
-                continue
-            const steps = []
-            const rawPlan = data.plan || []
-            for (let stepIndex = 0; stepIndex < rawPlan.length && steps.length < 24; stepIndex++) {
-                const description = String(rawPlan[stepIndex] || "").trim()
-                if (description.length > 0)
-                    steps.push(description)
-            }
-            if (steps.length > 0) {
-                return {
-                    steps: steps,
-                    strategy: String(data.strategy || ""),
-                    score: Number(data.score) || 0,
-                    judge: data.judge === true
-                }
-            }
-        }
-        return null
+        const data = evidence.plan
+        if (!data) return null
+        const steps = data.plan.map(function(step) { return String(step || "").trim() })
+            .filter(function(step) { return step.length > 0 }).slice(0, 24)
+        return steps.length ? {steps: steps, strategy: String(data.strategy || ""),
+                               score: Number(data.score) || 0, judge: data.judge === true} : null
     }
-    readonly property var runtimeEvents: {
-        const events = bridge.events
-        let latestCommand = -1
-        for (let index = 0; index < events.length; index++) {
-            const event = events[index]
-            if (event.kind === "command" && ((event.data || {}).role === "user"))
-                latestCommand = index
-        }
-        return events.slice(latestCommand + 1).filter(function(event) {
-            if (event.kind === "step" && ((event.data || {}).event === "pipeline.plan"))
-                return false
-            return event.kind === "step" || event.kind === "tool" || event.kind === "error"
-        })
+    onBoundaryChanged: {
+        if (bridge.running && root.evidence.events.length && root.selectedAgent)
+            return
+        root.traceId = ""
+        root.selectedStepIndex = -1
     }
-    readonly property var runtimeAgents: bridge.agents.filter(function(agent) {
-        const status = String(agent.status || "")
-        return status !== "В каталоге" && status !== "Available"
-    })
+    Keys.onEscapePressed: function(event) {
+        event.accepted = root.traceId.length > 0
+        root.traceId = ""
+    }
 
     ThemeTokens { id: themeTokens; themeName: bridge.appearanceTheme; light: bridge.isLightTheme; compact: bridge.density === "compact" }
     function tr(ru, en) { return language === "en" ? en : ru }
-    function eventTitle(event) {
-        const data = event.data || {}
-        return String(data.node || data.name || data.stage || event.kind || tr("Событие", "Event"))
-    }
     function stepStatusColor(status) {
-        const value = String(status || "").toLowerCase()
-        if (value.indexOf("err") >= 0 || value.indexOf("fail") >= 0)
-            return themeTokens.fail
-        if (value.indexOf("run") >= 0 || value.indexOf("progress") >= 0)
-            return themeTokens.aqua
-        return themeTokens.mint
+        return Evidence.ink(Evidence.stateOf(status), themeTokens)
     }
 
     ScrollView {
@@ -139,12 +111,24 @@ Item {
                             Layout.preferredHeight: 26
                             Layout.preferredWidth: runState.implicitWidth + 18
                             radius: themeTokens.radiusPill
-                            color: bridge.running ? themeTokens.aquaTint : (bridge.progressPercent >= 100 ? themeTokens.primaryTint : themeTokens.surface3)
+                            color: root.demoOnly ? themeTokens.surface3 : bridge.running ? themeTokens.aquaTint : (bridge.progressPercent >= 100 ? themeTokens.primaryTint : themeTokens.surface3)
                             border.color: bridge.running ? themeTokens.aqua : themeTokens.line
-                            Text { id: runState; anchors.centerIn: parent; text: bridge.running ? root.tr("ВЫПОЛНЯЕТСЯ", "RUNNING") : String(bridge.lastRunStatus || root.tr("Ожидание", "Idle")).toUpperCase(); color: bridge.running ? themeTokens.aquaInk : themeTokens.ink2; font.family: themeTokens.mono; font.pixelSize: Math.round(9 * root.textScale); font.bold: true }
+                            Text {
+                                id: runState
+                                objectName: "orchestrationRunState"
+                                anchors.centerIn: parent
+                                text: root.demoOnly ? root.tr("ДЕМО", "DEMO")
+                                    : bridge.running ? root.tr("ВЫПОЛНЯЕТСЯ", "RUNNING")
+                                    : String(bridge.lastRunStatus || root.tr("Ожидание", "Idle")).toUpperCase()
+                                color: bridge.running ? themeTokens.aquaInk : themeTokens.ink2
+                                font.family: themeTokens.mono
+                                font.pixelSize: Math.round(9 * root.textScale)
+                                font.bold: true
+                            }
                         }
                     }
                     RowLayout {
+                        visible: !root.demoOnly
                         Layout.fillWidth: true
                         spacing: 12
                         ColumnLayout {
@@ -177,7 +161,7 @@ Item {
                             }
                         }
                         Text {
-                            text: String(bridge.lastSteps.length) + root.tr(" измеренных узлов", " measured nodes")
+                            text: String(root.measuredSteps.length) + root.tr(" измеренных узлов", " measured nodes")
                             color: themeTokens.ink3
                             font.family: themeTokens.mono
                             font.pixelSize: Math.round(8.5 * root.textScale)
@@ -334,35 +318,84 @@ Item {
                         }
                         ListView {
                             id: runTeamList
+                            objectName: "orchestrationParticipants"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
                             model: root.runtimeAgents
                             spacing: 3
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                            delegate: RowLayout {
+                            delegate: Button {
+                                id: participant
+                                required property int index
                                 required property var modelData
+                                readonly property string stateLabel: Evidence.label(modelData.state, root.language)
+                                readonly property string evidenceLabel: modelData.trace.length
+                                    ? Evidence.detail(modelData.trace[0])
+                                    : root.tr("Только сводка", "Summary only")
+                                objectName: "orchestrationParticipant_" + index
                                 width: runTeamList.width
-                                height: 36
-                                spacing: 8
-                                Rectangle {
-                                    width: 25; height: 25; radius: 13
-                                    color: modelData.statusColor || themeTokens.primaryTint
-                                    opacity: 0.72
-                                    Text { anchors.centerIn: parent; text: String(modelData.name || "AG").slice(0, 2).toUpperCase(); color: themeTokens.ink; font.family: themeTokens.mono; font.pixelSize: Math.round(8 * root.textScale); font.bold: true }
+                                height: Math.max(42, 38 * root.textScale)
+                                enabled: modelData.trace.length > 0
+                                Accessible.name: modelData.name + " · " + stateLabel + " · " + evidenceLabel
+                                Accessible.selected: root.traceId === modelData.id
+                                ToolTip.visible: hovered || visualFocus
+                                ToolTip.text: Accessible.name
+                                ToolTip.delay: 350
+                                onClicked: root.traceId = root.traceId === modelData.id ? "" : modelData.id
+                                background: Rectangle {
+                                    radius: themeTokens.radiusControl
+                                    color: root.traceId === participant.modelData.id ? themeTokens.aquaTint
+                                        : participant.hovered ? themeTokens.surface2 : "transparent"
+                                    border.color: participant.visualFocus ? themeTokens.aquaInk : "transparent"
                                 }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Text { text: modelData.name; color: themeTokens.ink; font.family: themeTokens.text; font.pixelSize: Math.round(10.5 * root.textScale); font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                    Text { text: modelData.roleRu || modelData.role; color: themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round(9 * root.textScale); elide: Text.ElideRight; Layout.fillWidth: true }
+                                contentItem: RowLayout {
+                                    spacing: 8
+                                    Rectangle {
+                                        Layout.preferredWidth: 7
+                                        Layout.preferredHeight: 7
+                                        radius: 4
+                                        color: Evidence.ink(participant.modelData.state, themeTokens)
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            text: participant.modelData.name
+                                            textFormat: Text.PlainText
+                                            color: themeTokens.ink
+                                            font.family: themeTokens.text
+                                            font.pixelSize: Math.round(11 * root.textScale)
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: participant.evidenceLabel
+                                            color: themeTokens.ink3
+                                            font.family: themeTokens.mono
+                                            font.pixelSize: Math.round(9 * root.textScale)
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                    Text {
+                                        text: participant.stateLabel
+                                        color: Evidence.ink(participant.modelData.state, themeTokens)
+                                        font.family: themeTokens.text
+                                        font.pixelSize: Math.round(10 * root.textScale)
+                                        font.bold: true
+                                    }
                                 }
-                                Text { text: modelData.status; color: modelData.statusColor || themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round(9 * root.textScale); Layout.maximumWidth: 100; elide: Text.ElideRight }
                             }
                             Text {
                                 anchors.centerIn: parent
                                 visible: root.runtimeAgents.length === 0
-                                text: root.tr("Runtime не сообщил участников этого запуска.", "Runtime has not reported participants for this run.")
+                                text: root.evidence.demo ? root.tr("Демо · без запуска агентов", "Demo · no agent run")
+                                    : root.evidence.dispatched !== null
+                                        ? root.tr("Назначено задач: ", "Dispatched: ") + root.evidence.dispatched
+                                            + root.tr(". Имена не сообщены.", ". No names reported.")
+                                        : root.tr("Нет данных об участниках этого запуска.", "No participants reported for this run.")
                                 color: themeTokens.ink3
                                 font.family: themeTokens.text
                                 font.pixelSize: Math.round(10 * root.textScale)
@@ -385,29 +418,47 @@ Item {
                         spacing: 10
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: root.tr("СОБЫТИЯ ВЫПОЛНЕНИЯ", "EXECUTION EVENTS"); color: themeTokens.mist; font.family: themeTokens.mono; font.pixelSize: Math.round(9.5 * root.textScale); font.letterSpacing: 1.2 }
-                            Item { Layout.fillWidth: true }
+                            Text {
+                                objectName: "orchestrationTraceName"
+                                Layout.fillWidth: true
+                                text: root.selectedAgent ? root.selectedAgent.name : root.tr("СОБЫТИЯ ВЫПОЛНЕНИЯ", "EXECUTION EVENTS")
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: themeTokens.mist
+                                font.family: themeTokens.mono
+                                font.pixelSize: Math.round(9.5 * root.textScale)
+                                font.letterSpacing: 1.2
+                            }
+                            Button {
+                                visible: root.selectedAgent !== null
+                                objectName: "orchestrationAllEvents"
+                                text: root.tr("Все события", "All events")
+                                onClicked: root.traceId = ""
+                                background: Rectangle { radius: themeTokens.radiusControl; color: themeTokens.surface2; border.color: parent.visualFocus ? themeTokens.aquaInk : themeTokens.line }
+                                contentItem: Text { text: parent.text; color: themeTokens.ink2; font.family: themeTokens.text; font.pixelSize: Math.round(10 * root.textScale); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                            }
                             Text { text: String(root.runtimeEvents.length); color: themeTokens.ink3; font.family: themeTokens.mono; font.pixelSize: Math.round(9 * root.textScale) }
                         }
                         ListView {
                             id: latestEventsList
+                            objectName: "orchestrationEvents"
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
                             spacing: 1
-                            model: root.runtimeEvents.slice().reverse().slice(0, 100)
+                            model: root.runtimeEvents
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: RowLayout {
                                 required property var modelData
                                 width: latestEventsList.width
                                 height: 42
                                 spacing: 8
-                                Rectangle { width: 6; height: 6; radius: 3; color: modelData.kind === "error" ? themeTokens.fail : modelData.kind === "tool" ? themeTokens.aqua : themeTokens.mint }
+                                Rectangle { width: 6; height: 6; radius: 3; color: Evidence.ink(modelData.state, themeTokens) }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 1
-                                    Text { text: root.eventTitle(modelData); color: modelData.kind === "error" ? themeTokens.fail : themeTokens.ink; font.family: themeTokens.text; font.pixelSize: Math.round(10.5 * root.textScale); font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                    Text { text: String(modelData.text || (modelData.data || {}).summary || (modelData.data || {}).status || ""); color: themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round(9 * root.textScale); elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text { text: Evidence.caption(modelData, root.language); textFormat: Text.PlainText; color: modelData.state === "error" ? themeTokens.redInk : themeTokens.ink; font.family: themeTokens.text; font.pixelSize: Math.round(10.5 * root.textScale); font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                                    Text { text: Evidence.detail(modelData); textFormat: Text.PlainText; color: themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round(9 * root.textScale); elide: Text.ElideRight; Layout.fillWidth: true }
                                 }
                             }
                             Text {
@@ -426,7 +477,7 @@ Item {
 
             GlassCard {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(220, Math.min(340, 112 + bridge.lastSteps.length * 30))
+                Layout.preferredHeight: Math.max(220, Math.min(340, 112 + root.measuredSteps.length * 30))
                 Layout.minimumHeight: 200
                 inset: 14
                 ColumnLayout {
@@ -446,7 +497,7 @@ Item {
                             anchors.fill: parent
                             clip: true
                             spacing: 1
-                            model: bridge.lastSteps
+                            model: root.measuredSteps
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: Item {
                                 required property var modelData
@@ -477,7 +528,7 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             width: Math.min(parent.width - 20, 420)
-                            visible: bridge.lastSteps.length === 0
+                            visible: root.measuredSteps.length === 0
                             text: root.tr("Измеренные узлы и длительность появятся, когда runtime сохранит трассу.", "Measured nodes and timings appear when runtime records a trace.")
                             color: themeTokens.ink3
                             font.family: themeTokens.text

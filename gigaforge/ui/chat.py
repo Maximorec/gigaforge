@@ -108,7 +108,8 @@ def _citation_sources(citations: Any) -> list[dict[str, str]]:
 #: Slash commands, with a one-line description each (also the ``/help`` text).
 COMMANDS: dict[str, str] = {
     "/help": "list the available commands",
-    "/run": "run the pipeline for a goal, streaming step events as they land",
+    "/mode": "show the active mode and its capabilities",
+    "/run": "submit a task in the current mode, streaming progress",
     "/status": "current run status, progress and health signals",
     "/cost": "token usage and cost, total and per phase",
     "/cache": "cache contents, hit/miss counters and the hit rate",
@@ -120,6 +121,15 @@ COMMANDS: dict[str, str] = {
     "/context": "the whole UI snapshot as JSON (what the panel renders)",
     "/export": "write the current report to a file (Markdown or JSON)",
     "/clear": "clear the transcript",
+}
+
+
+_MODE_GUIDE = {
+    "chat": "Chat: conversation, not project execution. Use 'gigaforge run' or 'gigaforge goal' for changes.",
+    "agent": "Agent: one implementation cycle with the configured checks and approvals.",
+    "goal": "Goal: bounded implementation and verification cycles; may stop for input.",
+    "demo": "Offline demo: simulated steps only. No model calls, project changes or checks.",
+    "custom": "Custom backend: capabilities depend on the configured engine.",
 }
 
 
@@ -147,6 +157,18 @@ class ChatEvent:
             data=dict(payload.get("data") or {}),
             ts=str(payload.get("ts") or _utc_now()),
         )
+
+
+def _conversation_turns(events: Sequence[ChatEvent]) -> Iterator[tuple[str, str]]:
+    """Only real conversation belongs in later model prompts, even across modes."""
+    for event in events:
+        text = event.text.strip()
+        if not text or event.data.get("simulated") or event.data.get("local_only"):
+            continue
+        if event.kind == "command" and event.data.get("role") == "user" and not text.startswith("/"):
+            yield "user", text
+        elif event.kind in {"say", "assistant", "text"}:
+            yield "assistant", text
 
 
 # ── transcript ─────────────────────────────────────────────────────────────
@@ -212,17 +234,7 @@ class ChatSession:
 
     def context_for_task(self, current_text: str, *, max_chars: int = 8000) -> str:
         """Return a bounded transcript of user/assistant turns before this task."""
-        turns: list[tuple[str, str]] = []
-        for event in self.events:
-            text = event.text.strip()
-            if not text:
-                continue
-            if (event.kind == "command" and event.data.get("role") == "user"
-                    and not text.startswith("/")):
-                turns.append(("User", text))
-            elif event.kind in {"say", "assistant", "text"}:
-                turns.append(("Assistant", text))
-
+        turns = [(role.title(), text) for role, text in _conversation_turns(self.events)]
         if turns and turns[-1] == ("User", (current_text or "").strip()):
             turns.pop()
         if not turns:
@@ -276,14 +288,14 @@ class ScriptedBackend(AgentBackend):
     result: Mapping[str, Any] = field(default_factory=dict)
 
     def stream(self, goal: str, session: ChatSession) -> Iterator[ChatEvent]:
-        yield session.say(f"planning: {goal}")
+        # Never echo the assembled prompt: it may include attached file contents.
+        yield session.say(_MODE_GUIDE["demo"], mode="demo", simulated=True, accepted=False)
         for payload in self.events:
             yield session.step(
                 str(payload.get("node") or "?"),
-                str(payload.get("status") or "unknown"),
-                duration_ms=payload.get("duration_ms"),
+                str(payload.get("status") or "simulated"),
+                mode="demo", simulated=True,
             )
-        yield session.say("done.")
 
     def run_blocking(self, goal: str) -> Mapping[str, Any]:
         return dict(self.result)
@@ -340,17 +352,9 @@ class DirectChatBackend(AgentBackend):
         self.history.clear()
 
     def restore_history(self, events: Sequence[ChatEvent]) -> None:
-        history: list[dict[str, str]] = []
-        for event in events:
-            text = event.text.strip()
-            if not text:
-                continue
-            if (event.kind == "command" and event.data.get("role") == "user"
-                    and not text.startswith("/")):
-                history.append({"role": "user", "content": text})
-            elif event.kind in {"say", "assistant", "text"}:
-                history.append({"role": "assistant", "content": text})
-        self.history = history[-self.window:]
+        self.history = [
+            {"role": role, "content": text} for role, text in _conversation_turns(events)
+        ][-self.window:]
 
     def stream(self, goal: str, session: ChatSession, *, search_text: str | None = None) -> Iterator[ChatEvent]:
         text = (goal or "").strip()
@@ -359,7 +363,7 @@ class DirectChatBackend(AgentBackend):
             return
         if self.client is None:
             yield session.error(
-                "no model client: set GIGAFORGE_AUTH_KEY (or GF_CLIENT__AUTH_KEY) in .env"
+                "Chat has no model client. Check the provider configuration or use /help for local commands."
             )
             return
 
@@ -586,6 +590,17 @@ DEFAULT_CHAT_SYSTEM = (
 )
 
 
+def _run_options(options: Mapping[str, Any], approve: Any) -> dict[str, Any]:
+    """A stale options dictionary must never turn off the active approval gate."""
+    kwargs = dict(options)
+    if approve is not None:
+        supplied = kwargs.get("approve")
+        if supplied is not None and supplied is not approve:
+            raise ValueError("conflicting approval callbacks; no task was started")
+        kwargs["approve"] = approve
+    return kwargs
+
+
 class PipelineBackend(AgentBackend):
     """Drives a one-shot pipeline or a long-lived goal and streams its trace.
 
@@ -654,6 +669,11 @@ class PipelineBackend(AgentBackend):
     def stream(self, goal: str, session: ChatSession) -> Iterator[ChatEvent]:
         self.last_result = {}
         try:
+            kwargs = _run_options(self.run_kwargs, self.approve)
+        except ValueError as exc:
+            yield session.error(str(exc))
+            return
+        try:
             pipeline = self._build_pipeline()
         except Exception as exc:
             yield session.error(f"cannot construct the pipeline: {exc}")
@@ -667,13 +687,7 @@ class PipelineBackend(AgentBackend):
 
         def worker() -> None:
             try:
-                kwargs = dict(self.run_kwargs)
                 conversation_context = session.context_for_task(goal)
-                # Human-in-the-loop: the gate is handed to the pipeline so it is
-                # consulted *before* the diff touches the worktree, with the exact
-                # diff the user is approving.
-                if self.approve is not None and "approve" not in kwargs:
-                    kwargs["approve"] = self.approve
                 if self.goal_mode:
                     goal_kwargs = {
                         key: value for key, value in kwargs.items()
@@ -798,10 +812,11 @@ class PipelineBackend(AgentBackend):
         yield session.tool("snapshot", {}, text="run finished; refreshing snapshot")
 
     def run_blocking(self, goal: str) -> Mapping[str, Any]:
+        kwargs = _run_options(self.run_kwargs, self.approve)
         pipeline = self._build_pipeline()
         if self.goal_mode:
             goal_kwargs = {
-                key: value for key, value in self.run_kwargs.items()
+                key: value for key, value in kwargs.items()
                 if key in {"goal_id", "resume", "max_cycles", "max_fix_iterations",
                            "use_subagents", "files", "symbols", "budget_tokens", "approve"}
             }
@@ -822,7 +837,7 @@ class PipelineBackend(AgentBackend):
                 ).run(goal, **goal_kwargs)
         else:
             runner = getattr(pipeline, "run", None)
-            result = runner(goal, **self.run_kwargs) if callable(runner) else pipeline(goal, **self.run_kwargs)
+            result = runner(goal, **kwargs) if callable(runner) else pipeline(goal, **kwargs)
         self.last_result = _as_mapping(result)
         return self.last_result
 
@@ -1102,6 +1117,11 @@ class LangGraphBackend(AgentBackend):
             yield session.error("no goal runner is wired into this chat")
             return
         self.last_result = {}
+        try:
+            kwargs = _run_options(self.run_kwargs, self.approve)
+        except ValueError as exc:
+            yield session.error(str(exc))
+            return
         yield session.tool("goal", {"goal": goal, "engine": self.name},
                            text=f"starting long-lived goal: {goal}")
         started = time.monotonic()
@@ -1113,7 +1133,6 @@ class LangGraphBackend(AgentBackend):
 
         def worker() -> None:
             try:
-                kwargs = dict(self.run_kwargs)
                 kwargs.setdefault("engine", self.name)
                 goal_for_runner = (
                     str(kwargs.pop("goal_override"))
@@ -1125,8 +1144,6 @@ class LangGraphBackend(AgentBackend):
                     conversation_context = session.context_for_task(goal)
                     if conversation_context:
                         kwargs["conversation_context"] = conversation_context
-                if self.approve is not None:
-                    kwargs.setdefault("approve", self.approve)
                 kwargs["emit"] = emit
                 box["result"] = self.goal_runner_factory(goal_for_runner, **kwargs)
             except Exception as exc:  # noqa: BLE001 - surfaced to the user
@@ -1183,19 +1200,13 @@ class LangGraphBackend(AgentBackend):
     def run_blocking(self, goal: str) -> Mapping[str, Any]:
         if self.goal_runner_factory is None:
             return {"error": "no goal runner is wired into this chat"}
-        kwargs = dict(self.run_kwargs)
-        if self.approve is not None:
-            kwargs.setdefault("approve", self.approve)
+        kwargs = _run_options(self.run_kwargs, self.approve)
+        kwargs.setdefault("engine", self.name)
         return _as_mapping(self.goal_runner_factory(goal, **kwargs))
 
 
 class ChatEngine:
-    """Turns a user line into a stream of events.
-
-    A line beginning with ``/`` is a **tool call**: it is answered from the
-    read-only store and never starts a pipeline run.  Anything else is a goal and
-    goes to the agent backend.
-    """
+    """Submit text to the selected backend; local commands never change modes."""
 
     def __init__(
         self,
@@ -1213,6 +1224,19 @@ class ChatEngine:
         self.default_model = default_model
 
     # ── public API ──────────────────────────────────────────────────────────
+    @property
+    def mode(self) -> str:
+        """Report what was actually wired, not a requested mode or model name."""
+        if isinstance(self.backend, ScriptedBackend):
+            return "demo"
+        if isinstance(self.backend, DirectChatBackend):
+            return "chat"
+        if isinstance(self.backend, LangGraphBackend):
+            return "goal"
+        if isinstance(self.backend, PipelineBackend):
+            return "goal" if self.backend.goal_mode else "agent"
+        return "custom"
+
     def handle(self, line: str) -> list[ChatEvent]:
         """Process one line, returning every event it produced (non-streaming)."""
         return list(self.stream(line))
@@ -1236,6 +1260,10 @@ class ChatEngine:
             return
         display_text = (text if user_text is None else str(user_text)).strip()
         user_data: dict[str, Any] = {"role": "user"}
+        if self.mode == "demo":
+            user_data.update(mode="demo", simulated=True)
+        elif isinstance(self.backend, DirectChatBackend) and self.backend.client is None:
+            user_data["local_only"] = True
         attached_names = [Path(name).name for name in attachment_names if str(name).strip()]
         if attached_names:
             user_data["attachments"] = [{"name": name} for name in attached_names]
@@ -1252,15 +1280,25 @@ class ChatEngine:
         return build_snapshot(self.store, prices=self.prices, default_model=self.default_model)
 
     # ── commands ────────────────────────────────────────────────────────────
+    def _command_tags(self) -> dict[str, Any]:
+        return {"mode": self.mode, "simulated": self.mode == "demo"}
+
+    def _local_reply(self, text: str, **data: Any) -> ChatEvent:
+        # A local /diff, /trace or /context is not the model's answer. It must
+        # not leave the machine with the next conversational request.
+        return self.session.say(text, local_only=True, **self._command_tags(), **data)
+
     def _command(self, text: str) -> Iterator[ChatEvent]:
         try:
             parts = shlex.split(text)
         except ValueError:
             parts = text.split()
         name, rest = parts[0], parts[1:]
-        self.session.append(ChatEvent(kind="command", text=text, data={"role": "user"}))
+        tags = self._command_tags()
+        self.session.append(ChatEvent(kind="command", text=text, data={"role": "user", **tags}))
         handler = {
             "/help": self._cmd_help,
+            "/mode": self._cmd_mode,
             "/run": self._cmd_run,
             "/status": self._cmd_status,
             "/cost": self._cmd_cost,
@@ -1275,23 +1313,28 @@ class ChatEngine:
             "/clear": self._cmd_clear,
         }.get(name)
         if handler is None:
-            yield self.session.error(f"unknown command {name!r} — try /help")
+            yield self.session.error(f"unknown command {name!r} — try /help", **tags)
             return
-        self.session.tool(name, {"args": rest})
+        self.session.tool(name, {"args": rest, **tags})
         yield from handler(rest)
 
+    def _cmd_mode(self, args: Sequence[str]) -> Iterator[ChatEvent]:
+        yield self._local_reply(_MODE_GUIDE[self.mode], backend=getattr(self.backend, "name", "custom"))
+
     def _cmd_help(self, args: Sequence[str]) -> Iterator[ChatEvent]:
-        lines = ["GigaForge V2 chat — commands:"]
+        lines = [_MODE_GUIDE[self.mode], "Commands:"]
         for name, description in COMMANDS.items():
+            if name == "/run" and self.mode not in {"agent", "goal"}:
+                continue
             lines.append(f"  {name:<9} {description}")
-        lines.append("")
-        lines.append("Anything else is treated as a goal and sent to the agent.")
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_run(self, args: Sequence[str]) -> Iterator[ChatEvent]:
-        """``/run <goal>`` — start a real pipeline run from inside the chat."""
+        if self.mode not in {"agent", "goal"}:
+            yield self.session.error("/run needs Agent or Goal mode. No task was started.", **self._command_tags())
+            return
         if not args:
-            yield self.session.error("/run needs a goal, e.g. /run harden the diff validator")
+            yield self.session.error("/run needs a goal, e.g. /run update the footer", **self._command_tags())
             return
         yield from self.backend.stream(" ".join(args), self.session)
 
@@ -1300,7 +1343,7 @@ class ChatEngine:
         run = snap.get("run") or {}
         progress = snap.get("progress") or {}
         health = (snap.get("kpis") or {}).get("health") or {}
-        yield self.session.say(
+        yield self._local_reply(
             f"run {run.get('run_id') or '-'} · status {run.get('status') or 'unknown'} · "
             f"accepted {bool(run.get('accepted'))} · {progress.get('done', 0)}/{progress.get('total', 0)} nodes "
             f"({progress.get('percent', 0)}%)\n"
@@ -1328,7 +1371,7 @@ class ChatEngine:
                     f"calls={A.as_int(phase.get('calls')):<4} tokens={A.as_int(phase.get('tokens')):>8,} "
                     f"cost={A.human_usd(phase.get('cost_micros'))} p95={A.human_duration(phase.get('latency_p95_ms'))}"
                 )
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_cache(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         cache = (self.snapshot().get("kpis") or {}).get("cache") or {}
@@ -1341,7 +1384,7 @@ class ChatEngine:
         ]
         if namespaces:
             lines.append("namespaces: " + ", ".join(f"{k}={v}" for k, v in namespaces.items()))
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_trace(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         needle = (args[0] if args else "").lower()
@@ -1349,7 +1392,7 @@ class ChatEngine:
         if needle:
             events = [e for e in events if needle in json.dumps(e, default=str).lower()]
         if not events:
-            yield self.session.say("no trace events" + (f" matching {needle!r}" if needle else ""))
+            yield self._local_reply("no trace events" + (f" matching {needle!r}" if needle else ""))
             return
         shown = events[-40:]
         lines = [f"{len(shown)} of {len(events)} events:"]
@@ -1361,12 +1404,12 @@ class ChatEngine:
                 ) if v
             )
             lines.append(f"  {event.get('ts') or '-'}  {event.get('event') or '?':<20} {detail}")
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_steps(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         steps = self.snapshot().get("steps") or []
         if not steps:
-            yield self.session.say("no node journal yet — run the pipeline once (/run <goal>)")
+            yield self._local_reply("no node journal yet; use 'gigaforge run' for a project task")
             return
         lines = ["node timeline:"]
         for step in steps:
@@ -1375,13 +1418,13 @@ class ChatEngine:
                 f"{A.human_duration(step.get('duration_ms')):>10}"
                 + (f"  {step.get('error_msg')}" if step.get("error_msg") else "")
             )
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_diff(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         snap = self.snapshot()
         diff = snap.get("diff") or {}
         if not diff.get("files"):
-            yield self.session.say("no diff recorded for this run")
+            yield self._local_reply("no diff recorded for this run")
             return
         lines = [
             f"{diff.get('hunks', 0)} hunks · +{diff.get('added', 0)} / −{diff.get('removed', 0)} · "
@@ -1394,14 +1437,14 @@ class ChatEngine:
             limit = int(args[0]) if args and str(args[0]).isdigit() else 40
             lines.append("")
             lines.extend(text.split("\n")[:limit])
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_models(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         models = self.snapshot().get("models") or []
         if not models:
-            yield self.session.say("no model calls recorded")
+            yield self._local_reply("no model calls recorded")
             return
-        yield self.session.say(
+        yield self._local_reply(
             "model routing:\n" + "\n".join(f"  {m.get('model'):<20} {A.as_int(m.get('calls')):>6} calls" for m in models)
         )
 
@@ -1410,14 +1453,14 @@ class ChatEngine:
         errors = list(snap.get("errors") or [])
         health = (snap.get("kpis") or {}).get("health") or {}
         if not errors and not any(health.values()):
-            yield self.session.say("no error signals recorded")
+            yield self._local_reply("no error signals recorded")
             return
         lines = [f"error signals: {json.dumps(health, ensure_ascii=False)}"]
         lines.extend(f"  ✗ {e}" for e in errors[:30])
-        yield self.session.say("\n".join(lines))
+        yield self._local_reply("\n".join(lines))
 
     def _cmd_context(self, args: Sequence[str]) -> Iterator[ChatEvent]:
-        yield self.session.say(R.render_json(self.snapshot()))
+        yield self._local_reply(R.render_json(self.snapshot()))
 
     def _cmd_export(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         target = Path(args[0]) if args else Path(f"gigaforge-report-{self.session.session_id}.md")
@@ -1428,13 +1471,13 @@ class ChatEngine:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(body, encoding="utf-8")
         except OSError as exc:
-            yield self.session.error(f"cannot write {target}: {exc}")
+            yield self.session.error(f"cannot write {target}: {exc}", **self._command_tags())
             return
-        yield self.session.say(f"wrote {target} ({fmt})")
+        yield self._local_reply(f"wrote {target} ({fmt})")
 
     def _cmd_clear(self, args: Sequence[str]) -> Iterator[ChatEvent]:
         self.session.clear()
-        yield self.session.say("transcript cleared")
+        yield self._local_reply("transcript cleared")
 
 
 # ── rendering ──────────────────────────────────────────────────────────────
@@ -1466,7 +1509,7 @@ def run_repl(
 ) -> None:
     """A line-oriented REPL.  Streaming events are printed as they arrive."""
     if banner:
-        output_fn(f"{R.BANNER} agentic chat — type /help for commands, /exit to leave")
+        output_fn(f"{R.BANNER} {_MODE_GUIDE[engine.mode]} Type /help for commands, /exit to leave")
     while True:
         try:
             line = input_fn(prompt)
@@ -1517,13 +1560,7 @@ def default_engine(
     session = ChatSession(session_id=session_id, directory=chat_dir)
     backend: AgentBackend
     if offline:
-        backend = ScriptedBackend(
-            events=[
-                {"node": "intake", "status": "succeeded", "duration_ms": 4.0},
-                {"node": "index", "status": "succeeded", "duration_ms": 118.5},
-                {"node": "plan", "status": "succeeded", "duration_ms": 640.2},
-            ]
-        )
+        backend = ScriptedBackend(events=[{"node": name} for name in ("intake", "index", "plan")])
     else:
         if goal_mode:
             from gigaforge.backend_profile import resolve_backend

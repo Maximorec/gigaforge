@@ -5,6 +5,7 @@ import QtQuick.Dialogs
 import QtCore
 
 import "JubileeReference.js" as JubileeReference
+import "GeniusNavigation.js" as Genius
 
 ApplicationWindow {
     id: window
@@ -29,6 +30,21 @@ ApplicationWindow {
     color: themeTokens.paper
 
     property string activePage: bridge.startPage
+    // History contains page keys only, never prompts, filenames or chat IDs.
+    property var pageHistory: ({ entries: [], cursor: -1 })
+    readonly property bool canGoBack: pageHistory.cursor > 0
+    readonly property bool canGoForward: pageHistory.cursor + 1 < pageHistory.entries.length
+    onActivePageChanged: {
+        if (pageHistory && pageHistory.entries[pageHistory.cursor] !== activePage)
+            pageHistory = Genius.record(pageHistory, activePage)
+    }
+
+    function movePage(delta) {
+        if (!navigationAllowed || (delta < 0 ? !canGoBack : !canGoForward)) return
+        pageHistory = Genius.move(pageHistory, delta)
+        navigateTo(pageHistory.entries[pageHistory.cursor], true)
+    }
+
     property var jubileeVisualSettings: JubileeReference.sanitizeVisual(visualSettingsStore.values)
     readonly property bool materialDesign: bridge.appearanceTheme === "jubilee"
         && (jubileeVisualSettings.materialDesign === true || jubileeVisualSettings.profile === "focus")
@@ -45,11 +61,11 @@ ApplicationWindow {
     property bool terminalWindowOpen: false
     property bool chatWindowOpen: false
     property bool chatHistoryVisible: true
-    readonly property bool chatShortcutAllowed: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+    readonly property bool navigationAllowed: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         && !approvalDialog.visible && !agentProfileDialog.visible && !fileDiffDialog.visible
         && !newFileDialog.visible && !modelPickerPopup.visible && !projectFolderDialog.visible
         && !attachmentFileDialog.visible && !commandPalette.visible && !chatHistoryPanel.renameSessionId
-        && !window.terminalWindowOpen && !window.chatWindowOpen
+    readonly property bool chatShortcutAllowed: navigationAllowed && !terminalWindowOpen && !chatWindowOpen
     property Item historyReturnFocus: null
     property bool temporaryHistory: false
 
@@ -1069,7 +1085,10 @@ ApplicationWindow {
         motion: bridge.motionEnabled
     }
 
-    Component.onCompleted: bridge.refreshFiles()
+    Component.onCompleted: {
+        pageHistory = Genius.record(pageHistory, activePage)
+        bridge.refreshFiles()
+    }
 
     function formatDiff(value) {
         let raw = String(value)
@@ -1135,10 +1154,13 @@ ApplicationWindow {
         if (moveFocus === false)
             return
         Qt.callLater(function() {
+            if (page !== window.activePage || !window.navigationAllowed) return
             if (page === "forge") {
-                taskComposer.inputField.forceActiveFocus()
+                taskComposer.inputField.forceActiveFocus(Qt.ShortcutFocusReason)
             } else if (page === "files") {
-                filesPage.searchField.forceActiveFocus()
+                filesPage.searchField.forceActiveFocus(Qt.ShortcutFocusReason)
+            } else if (page === "agents") {
+                agentsPage.focusSearch()
             } else if (page === "explore") {
                 explorePage.focusSearch()
             } else {
@@ -1146,7 +1168,7 @@ ApplicationWindow {
                 const index = sectionOrder.indexOf(page)
                 const item = index >= 0 ? topNavigationItems.itemAt(index) : null
                 if (item)
-                    item.forceActiveFocus()
+                    item.forceActiveFocus(Qt.ShortcutFocusReason)
             }
         })
     }
@@ -1210,7 +1232,7 @@ ApplicationWindow {
     function toggleChatWindow() {
         chatWindowOpen = !chatWindowOpen
         if (chatWindowOpen)
-            Qt.callLater(function() { floatingChatComposer.forceActiveFocus() })
+            Qt.callLater(function() { chatFloatingWindow.inputField.forceActiveFocus() })
     }
 
     function raiseFloatingWindow(kind) {
@@ -1253,7 +1275,7 @@ ApplicationWindow {
         } else if (command === "help") {
             keyboardHelpPopup.open()
         } else {
-            navigateTo(command, false)
+            navigateTo(command, true)
         }
     }
 
@@ -1297,48 +1319,58 @@ ApplicationWindow {
     }
 
     Shortcut {
+        sequence: "Alt+Left"
+        enabled: window.navigationAllowed && window.canGoBack
+        onActivated: window.movePage(-1)
+    }
+    Shortcut {
+        sequence: "Alt+Right"
+        enabled: window.navigationAllowed && window.canGoForward
+        onActivated: window.movePage(1)
+    }
+    Shortcut {
         sequence: "Ctrl+1"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("overview")
     }
     Shortcut {
         sequence: "Ctrl+2"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("forge")
     }
     Shortcut {
         sequence: "Ctrl+3"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("explore")
     }
     Shortcut {
         sequence: "Ctrl+4"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("orchestrate")
     }
     Shortcut {
         sequence: "Ctrl+5"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("files")
     }
     Shortcut {
         sequence: "Ctrl+6"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("agents")
     }
     Shortcut {
         sequence: "Ctrl+7"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("monitoring")
     }
     Shortcut {
         sequence: "Ctrl+8"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("settings")
     }
     Shortcut {
         sequence: "Ctrl+K"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: commandPalette.open()
     }
     Shortcut {
@@ -1353,22 +1385,22 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+L"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("forge")
     }
     Shortcut {
         sequence: "Ctrl+Shift+J"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.toggleTerminalWindow()
     }
     Shortcut {
         sequence: "Ctrl+Shift+C"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.toggleChatWindow()
     }
     Shortcut {
         sequence: "Ctrl+Shift+F"
-        enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: window.navigationAllowed
         onActivated: window.navigateTo("files")
     }
     Shortcut {
@@ -1381,7 +1413,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+/"
-        enabled: !goalHistoryDialog.visible
+        enabled: window.navigationAllowed
         onActivated: keyboardHelpPopup.open()
     }
 
@@ -1468,6 +1500,7 @@ ApplicationWindow {
                         padding: 0
                         Accessible.name: (window.lang === "en" ? modelData.labelEn : modelData.label)
                             + " · " + modelData.shortcut
+                        Accessible.selected: navActive
                         onHoveredChanged: window.setNavigationHover(
                             topNavigationButton, Accessible.name, hovered)
                         onClicked: window.navigateTo(modelData.key, false)
@@ -1475,7 +1508,9 @@ ApplicationWindow {
                             radius: themeTokens.radiusControl
                             color: navActive ? themeTokens.navActive
                                 : parent.hovered ? themeTokens.surface2 : "transparent"
-                            border.color: navActive ? themeTokens.lineStrong : "transparent"
+                            border.width: parent.visualFocus ? 2 : 1
+                            border.color: parent.visualFocus ? themeTokens.primaryInk
+                                : navActive ? themeTokens.lineStrong : "transparent"
                         }
                         contentItem: Text {
                             text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? modelData.glyph : modelData.fallback
@@ -1493,23 +1528,95 @@ ApplicationWindow {
                     color: themeTokens.line
                 }
 
+                RowLayout {
+                    spacing: 2
+                    Repeater {
+                        model: [-1, 1]
+                        delegate: Button {
+                            id: historyStep
+                            required property int modelData
+                            readonly property bool back: modelData < 0
+                            objectName: back ? "navigationBack" : "navigationForward"
+                            enabled: window.navigationAllowed && (back ? window.canGoBack : window.canGoForward)
+                            Layout.preferredHeight: 32
+                            Layout.preferredWidth: 32
+                            padding: 0
+                            Accessible.name: back
+                                ? window.tr("Предыдущий раздел", "Previous page") + " · Alt+←"
+                                : window.tr("Следующий раздел", "Next page") + " · Alt+→"
+                            ToolTip.visible: hovered
+                            ToolTip.text: Accessible.name
+                            onClicked: window.movePage(modelData)
+                            background: Rectangle {
+                                radius: themeTokens.radiusControl
+                                color: historyStep.hovered ? themeTokens.surface2 : "transparent"
+                                border.color: historyStep.visualFocus ? themeTokens.primaryInk : "transparent"
+                            }
+                            contentItem: Text {
+                                text: historyStep.back ? "←" : "→"
+                                color: themeTokens.ink
+                                opacity: historyStep.enabled ? 1 : 0.4
+                                font.family: themeTokens.text
+                                font.pixelSize: 18
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+                }
                 Text {
                     text: window.projectCrumb
+                    textFormat: Text.PlainText
                     color: themeTokens.ink
                     font.family: themeTokens.mono
                     font.pixelSize: Math.round(11.5 * window.textScale)
                     elide: Text.ElideMiddle
-                    Layout.maximumWidth: 320
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: Math.min(320, Math.max(100, window.width - 980))
                 }
                 Button {
+                    id: commandButton
                     objectName: "commandSearchButton"
-                    visible: window.width > 1200
-                    Layout.preferredWidth: 220
-                    Layout.preferredHeight: 28
-                    text: window.tr("Поиск и команды   Ctrl+K", "Search and commands   Ctrl+K")
+                    Layout.preferredWidth: window.width < 1200 ? 164 : 264
+                    Layout.minimumWidth: 150
+                    Layout.preferredHeight: 34
+                    enabled: window.navigationAllowed || commandPalette.visible
+                    Accessible.name: window.tr("Поиск по проекту и команды", "Search workspace and commands") + " · Ctrl+K"
+                    ToolTip.visible: hovered && !commandPalette.visible
+                    ToolTip.text: window.tr("Разделы, файлы, чаты и роли", "Pages, files, chats and roles")
                     onClicked: commandPalette.open()
-                    background: Rectangle { radius: themeTokens.radiusPill; color: themeTokens.surface; border.color: themeTokens.line }
-                    contentItem: Text { text: parent.text; color: themeTokens.ink3; font.family: themeTokens.text; font.pixelSize: Math.round(9.5 * window.textScale); horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 12 }
+                    padding: 0
+                    background: Rectangle {
+                        radius: themeTokens.radiusControl
+                        color: commandButton.hovered ? themeTokens.surface2 : themeTokens.surface
+                        border.color: commandButton.visualFocus ? themeTokens.primaryInk : themeTokens.lineStrong
+                        border.width: commandButton.visualFocus ? 2 : 1
+                    }
+                    contentItem: RowLayout {
+                        spacing: 6
+                        SmartIcon {
+                            Layout.leftMargin: 8
+                            kind: "search"
+                            accent: themeTokens.primaryInk
+                            ring: "transparent"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: commandButton.width < 220 ? window.tr("Поиск", "Search")
+                                : window.tr("Быстрый переход", "Quick jump")
+                            color: themeTokens.ink2
+                            font.family: themeTokens.text
+                            font.pixelSize: Math.round(11 * window.textScale)
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            Layout.rightMargin: 10
+                            text: "Ctrl+K"
+                            color: themeTokens.primaryInk
+                            font.family: themeTokens.mono
+                            font.pixelSize: Math.round(10 * window.textScale)
+                        }
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 Rectangle {
@@ -2274,75 +2381,47 @@ ApplicationWindow {
         onAttachmentFileRequested: attachmentFileDialog.open()
     }
 
-    Popup {
+    WorkspacePalette {
         id: commandPalette
         objectName: "commandPalette"
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        padding: 12
-        width: Math.min(window.width * 0.55, 560)
-        height: Math.min(window.height * 0.72, 560)
-        anchors.centerIn: parent
-        Overlay.modal: Rectangle { color: "#3A04100C" }
-        background: Rectangle { radius: themeTokens.radius; color: themeTokens.surface2; border.color: themeTokens.lineStrong }
-        onOpened: { commandSearch.clear(); Qt.callLater(function() { commandSearch.forceActiveFocus() }) }
-        contentItem: ColumnLayout {
-            spacing: 8 * window.densityScale
-            TextField {
-                id: commandSearch
-                Layout.fillWidth: true
-                Layout.preferredHeight: 42 * window.densityScale
-                placeholderText: window.tr("Перейти к разделу или действию…", "Go to a page or action…")
-                selectByMouse: true
-                color: themeTokens.ink
-                placeholderTextColor: themeTokens.ink3
-                font.family: themeTokens.text
-                font.pixelSize: Math.round(12 * window.textScale)
-                background: Rectangle { radius: themeTokens.radiusControl; color: themeTokens.surface; border.color: commandSearch.activeFocus ? themeTokens.primary : themeTokens.controlLine }
-                onTextChanged: commandResults.model = commandPalette.commandItems.filter(function(item) {
-                    const label = window.lang === "en" ? item.en : item.ru
-                    const query = commandSearch.text.trim().toLowerCase()
-                    return !query || label.toLowerCase().indexOf(query) >= 0
-                })
-                Keys.onReturnPressed: if (commandResults.count > 0) window.runCommand(commandResults.model[0].id)
-            }
-            ListView {
-                id: commandResults
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                model: commandPalette.commandItems
-                delegate: Button {
-                    required property var modelData
-                    width: commandResults.width
-                    height: 42 * window.densityScale
-                    text: window.lang === "en" ? modelData.en : modelData.ru
-                    onClicked: window.runCommand(modelData.id)
-                    background: Rectangle { radius: themeTokens.radiusControl; color: parent.hovered ? themeTokens.primaryTint : "transparent"; border.color: parent.hovered ? themeTokens.line : "transparent" }
-                    contentItem: RowLayout {
-                        Text { text: parent.parent.text; color: themeTokens.ink; font.family: themeTokens.text; font.pixelSize: Math.round(11 * window.textScale); Layout.fillWidth: true }
-                        Text { text: modelData.key; color: themeTokens.ink4; font.family: themeTokens.mono; font.pixelSize: Math.round(9 * window.textScale) }
+        host: window
+        tokens: themeTokens
+        staged: chatHistoryPanel.staged
+        dirty: !!bridge.openPath && filesPage.editorField.text !== bridge.savedEditorContents
+
+        // Dispatch only typed index rows; a query is never a command or path.
+        // Recheck the live workspace before switching; a stale result must not
+        // discard edits or switch to a different item with the same title.
+        onChosen: function(row) {
+            if (row.kind === "command") {
+                window.runCommand(row.value)
+            } else if (row.kind === "chat") {
+                const session = bridge.chatSessions.find(item => item.id === row.value)
+                if (chatHistoryPanel.canOpen(session)) {
+                    chatHistoryPanel.openChat(session)
+                    if (bridge.activeSessionId === row.value) {
+                        close()
+                        return
                     }
                 }
+                reject(window.tr("Не удалось открыть чат.", "Could not open this chat."))
+            } else if (row.kind === "file") {
+                if (!dirty && row.value !== bridge.openPath)
+                    bridge.requestOpenFile(row.value, filesPage.editorField.text)
+                if (bridge.openPath !== row.value) {
+                    reject(window.tr("Не удалось открыть файл в редакторе.", "Could not open this file in the editor."))
+                    return
+                }
+                close()
+                window.navigateTo("files", false)
+                window.activeWorkspaceTab = "code"
+                filesPage.editorField.forceActiveFocus(Qt.ShortcutFocusReason)
+            } else if (row.kind === "agent") {
+                close()
+                agentsPage.filterText = row.value
+                window.navigateTo("agents", true)
             }
         }
-        property var commandItems: [
-            { id: "overview", ru: "Обзор", en: "Overview", key: "Ctrl+1" },
-            { id: "forge", ru: "Чат · история диалогов", en: "Chat · conversation history", key: "Ctrl+2" },
-            { id: "explore", ru: "Explore · глубокое исследование", en: "Explore · deep research", key: "Ctrl+3" },
-            { id: "orchestrate", ru: "Orchestrate · ход запуска", en: "Orchestrate · run timeline", key: "Ctrl+4" },
-            { id: "files", ru: "Файлы и редактор", en: "Files and editor", key: "Ctrl+5" },
-            { id: "agents", ru: "Агенты", en: "Agents", key: "Ctrl+6" },
-            { id: "monitoring", ru: "Мониторинг", en: "Monitoring", key: "Ctrl+7" },
-            { id: "settings", ru: "Настройки", en: "Settings", key: "Ctrl+8" },
-            { id: "focusTask", ru: "Перейти к вводу задачи", en: "Focus task composer", key: "Ctrl+L" },
-            { id: "newChat", ru: "Новый чат", en: "New chat", key: "Ctrl+N" },
-            { id: "toggleChat", ru: "Открыть плавающий чат", en: "Open floating chat", key: "Ctrl+Shift+C" },
-            { id: "toggleTerminal", ru: "Открыть консоль проекта", en: "Open project terminal", key: "Ctrl+Shift+J" },
-            { id: "theme", ru: "Сменить тему", en: "Cycle theme", key: "" },
-            { id: "help", ru: "Сочетания клавиш", en: "Keyboard shortcuts", key: "Ctrl+/" }
-        ]
     }
 
     Popup {
@@ -2415,6 +2494,7 @@ ApplicationWindow {
                     { key: "Ctrl+7", action: "Мониторинг", actionEn: "Monitoring" },
                     { key: "Ctrl+8", action: "Настройки", actionEn: "Settings" },
                     { key: "Ctrl+K", action: "Поиск и команды", actionEn: "Search and commands" },
+                    { key: "Alt+← / →", action: "Назад / вперёд по разделам", actionEn: "Back / forward between pages" },
                     { key: "Ctrl+L", action: "Перейти к полю задачи", actionEn: "Focus task composer" },
                     { key: "Ctrl+Shift+F", action: "Найти файл", actionEn: "Find a file" },
                     { key: "Ctrl+N", action: "Новый чат", actionEn: "New chat" },

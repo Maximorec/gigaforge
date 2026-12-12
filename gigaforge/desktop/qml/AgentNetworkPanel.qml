@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "AgentEvidence.js" as Evidence
 
 Item {
     id: root
@@ -8,56 +9,72 @@ Item {
 
     property var host
     property string activeView: "graph"
-    property string selectedAgentName: ""
+    property string selectedAgentId: ""
+    property bool traceOnly: false
+    property int graphPage: 0
     property real flowPhase: 0
     property bool showConfiguredAgentsWhenIdle: false
 
     readonly property real densityScale: host ? host.densityScale : 1.0
-    readonly property var participants: host ? host.contextActiveAgents : []
-    readonly property var graphParticipants: root.showConfiguredAgentsWhenIdle
-            && !bridge.running
-            && root.participants.length === 0
-        ? bridge.agents.filter(function(agent) { return agent.group !== "subagent" })
-            .slice(0, root.width < 360 ? 3 : 6)
-        : root.participants
-    readonly property bool showingConfiguredAgents: root.graphParticipants.length > 0
-        && root.participants.length === 0 && !bridge.running
-    readonly property var runtimeEvents: {
-        const events = bridge.events || []
-        let commandIndex = -1
-        for (let index = 0; index < events.length; index++) {
-            const event = events[index] || ({})
-            if (event.kind === "command" && ((event.data || {}).role === "user"))
-                commandIndex = index
-        }
-        return events.slice(commandIndex + 1).filter(function(event) {
-            return event.kind === "step" || event.kind === "tool" || event.kind === "error"
-        }).slice(-10).reverse()
-    }
+    readonly property var evidence: Evidence.snapshot(bridge.events, bridge.agents, bridge.running)
+    readonly property var participants: evidence.participants
+    readonly property int boundary: evidence.boundary
+    readonly property bool showingConfiguredAgents: showConfiguredAgentsWhenIdle
+        && !bridge.running && participants.length === 0 && !evidence.demo
+        && evidence.dispatched === null && evidence.configured.length > 0
+    readonly property var roster: showingConfiguredAgents ? evidence.configured : participants
+    readonly property int pageSize: width < 360 || height < 400 * densityScale ? 3 : 6
+    readonly property int pageCount: Math.max(1, Math.ceil(roster.length / pageSize))
+    readonly property var graphParticipants: roster.slice(graphPage * pageSize, (graphPage + 1) * pageSize)
+    readonly property var selectedAgent: roster.find(function(agent) {
+        return agent.id === root.selectedAgentId
+    }) || null
+    readonly property var traceAgent: traceOnly && selectedAgent && selectedAgent.trace.length
+        ? selectedAgent : null
+    readonly property var runtimeEvents: traceAgent ? traceAgent.trace : evidence.events.slice().reverse()
+    readonly property bool animateGraph: bridge.motionEnabled && root.visible && root.activeView === "graph"
+        && root.host.jubileeVisualSettings.motion !== false
+        && root.graphParticipants.some(function(agent) { return agent.state === "running" })
     readonly property var planItems: {
-        const events = bridge.events || []
-        let commandIndex = -1
-        for (let index = 0; index < events.length; index++) {
-            const event = events[index] || ({})
-            if (event.kind === "command" && ((event.data || {}).role === "user"))
-                commandIndex = index
-        }
-        for (let index = events.length - 1; index > commandIndex; index--) {
-            const event = events[index] || ({})
-            const data = event.data || ({})
-            if (event.kind === "step" && data.event === "pipeline.plan") {
-                return (data.plan || []).map(function(step, stepIndex) {
-                    return { label: String(step || "").trim(), index: stepIndex }
-                }).filter(function(step) { return step.label.length > 0 }).slice(0, 14)
-            }
-        }
-        return bridge.lastSteps.map(function(step, stepIndex) {
+        const steps = evidence.plan ? evidence.plan.plan : boundary < 0 && !evidence.demo ? bridge.lastSteps : []
+        return (steps || []).map(function(step) {
             const data = step || ({})
-            return {
-                label: String(data.label || data.title || data.node || data.stage || step || "").trim(),
-                index: stepIndex
-            }
-        }).filter(function(step) { return step.label.length > 0 }).slice(0, 14)
+            return { label: String(data.label || data.title || data.node || data.stage || step || "").trim() }
+        }).filter(function(step) { return step.label.length > 0 })
+    }
+    readonly property string summary: {
+        if (showingConfiguredAgents)
+            return tr("Каталог: ", "In catalog: ") + roster.length
+        if (participants.length === 0) {
+            if (evidence.demo)
+                return tr("Демо · без запуска агентов", "Demo · no agent run")
+            if (evidence.dispatched !== null)
+                return tr("Назначено задач: ", "Dispatched: ") + evidence.dispatched
+            return tr("Нет данных об участниках", "No participants reported")
+        }
+        const counts = evidence.counts
+        const parts = []
+        if (counts.error) parts.push(tr("Ошибок: ", "Errors: ") + counts.error)
+        if (counts.running) parts.push(tr("В работе: ", "Running: ") + counts.running)
+        if (counts.queued) parts.push(tr("В очереди: ", "Queued: ") + counts.queued)
+        if (counts.completed) parts.push(tr("Готово: ", "Done: ") + counts.completed)
+        if (counts.unknown) parts.push(tr("Без итога: ", "No result: ") + counts.unknown)
+        return parts.join(" · ")
+    }
+
+    onBoundaryChanged: {
+        // With a full event window the same command moves back by one per event.
+        if (bridge.running && root.evidence.events.length && root.selectedAgent)
+            return
+        graphPage = 0
+        selectedAgentId = ""
+        traceOnly = false
+    }
+    onPageCountChanged: graphPage = Math.min(graphPage, pageCount - 1)
+    Keys.onEscapePressed: function(event) {
+        event.accepted = root.traceOnly || root.selectedAgentId.length > 0
+        root.traceOnly = false
+        root.selectedAgentId = ""
     }
 
     function tr(ru, en) { return bridge.language === "en" ? en : ru }
@@ -75,11 +92,6 @@ Item {
                     [0.20, 0.68], [0.80, 0.68], [0.50, 0.88]][index % 6]
         }
         return Qt.point(areaWidth * slot[0], areaHeight * slot[1])
-    }
-
-    function eventTitle(event) {
-        const data = event.data || ({})
-        return String(data.stage || data.node || data.name || data.event || event.kind || tr("Событие", "Event"))
     }
 
     ThemeTokens {
@@ -124,12 +136,13 @@ Item {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: root.participants.length > 0
-                            ? root.participants.length + root.tr(" участника runtime", " runtime participants")
-                            : root.showingConfiguredAgents
-                                ? root.graphParticipants.length + root.tr(" ролей в каталоге", " configured roles")
-                                : root.tr("Подтверждённые участники появятся во время работы", "Verified participants appear during a run")
-                        color: tokens.ink3
+                        objectName: "agentNetworkSummary"
+                        text: root.summary
+                        Accessible.name: text
+                        ToolTip.visible: summaryHover.hovered && truncated
+                        ToolTip.text: text
+                        HoverHandler { id: summaryHover }
+                        color: root.evidence.counts.error ? tokens.redInk : tokens.ink3
                         font.family: tokens.mono
                         font.pixelSize: Math.round(8 * root.host.textScale)
                         elide: Text.ElideRight
@@ -224,19 +237,25 @@ Item {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 29 * root.densityScale
                         padding: 5
-                        onClicked: root.activeView = modelData.key
+                        Accessible.name: root.tr(modelData.ru, modelData.en)
+                        Accessible.selected: root.activeView === modelData.key
+                        onClicked: {
+                            root.traceOnly = false
+                            root.activeView = modelData.key
+                        }
                         background: Rectangle {
                             radius: tokens.radiusPill
                             color: root.activeView === modelData.key
                                 ? tokens.navActive : parent.hovered ? tokens.surface2 : "transparent"
-                            border.color: root.activeView === modelData.key
-                                ? tokens.lineStrong : "transparent"
+                            border.color: parent.visualFocus ? tokens.aquaInk
+                                : root.activeView === modelData.key ? tokens.lineStrong : "transparent"
                         }
                         contentItem: RowLayout {
                             spacing: 5
                             Text {
+                                visible: bridge.windowsIconFontAvailable
                                 text: modelData.icon
-                                color: root.activeView === modelData.key ? tokens.aqua : tokens.ink3
+                                color: root.activeView === modelData.key ? tokens.aquaInk : tokens.ink3
                                 font.family: bridge.iconFontFamily
                                 font.pixelSize: Math.round(11 * root.host.textScale)
                             }
@@ -244,7 +263,8 @@ Item {
                                 text: root.tr(modelData.ru, modelData.en)
                                 color: root.activeView === modelData.key ? tokens.ink : tokens.ink3
                                 font.family: tokens.text
-                                font.pixelSize: Math.round(9.5 * root.host.textScale)
+                                font.pixelSize: Math.round(10 * root.host.textScale)
+                                font.bold: root.activeView === modelData.key
                                 horizontalAlignment: Text.AlignHCenter
                                 Layout.fillWidth: true
                             }
@@ -259,7 +279,7 @@ Item {
                 visible: root.activeView === "graph"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: 200 * root.densityScale
+                Layout.minimumHeight: 125 * root.densityScale
                 clip: true
 
                 Canvas {
@@ -314,7 +334,7 @@ Item {
                             const normalY = deltaX / distance
                             const gradient = ctx.createLinearGradient(cx, cy, point.x, point.y)
                             gradient.addColorStop(0, tokens.aqua.toString())
-                            gradient.addColorStop(1, String(agent.statusColor || tokens.primary.toString()))
+                            gradient.addColorStop(1, String(Evidence.ink(agent.state, tokens)))
                             ctx.lineCap = "round"
                             for (let strand = -1; strand <= 1; strand++) {
                                 const sway = Math.sin(root.flowPhase * Math.PI * 2
@@ -333,6 +353,8 @@ Item {
                                 ctx.stroke()
                             }
 
+                            if (agent.state !== "running")
+                                continue
                             const progress = (root.flowPhase + index * 0.173) % 1
                             const inverse = 1 - progress
                             const pulseX = inverse * inverse * inverse * cx
@@ -347,12 +369,12 @@ Item {
                             ctx.lineWidth = 1.1
                             ctx.beginPath()
                             ctx.arc(pulseX, pulseY, 7.2, 0, Math.PI * 2)
-                            ctx.strokeStyle = String(agent.statusColor || tokens.aqua.toString())
+                            ctx.strokeStyle = String(Evidence.ink(agent.state, tokens))
                             ctx.stroke()
                             ctx.globalAlpha = 0.92
                             ctx.beginPath()
                             ctx.arc(pulseX, pulseY, 2.8, 0, Math.PI * 2)
-                            ctx.fillStyle = String(agent.statusColor || tokens.aqua.toString())
+                            ctx.fillStyle = String(Evidence.ink(agent.state, tokens))
                             ctx.fill()
                             ctx.globalAlpha = 1
                         }
@@ -362,7 +384,7 @@ Item {
                     onHeightChanged: requestPaint()
                     Connections {
                         target: root
-                        function onParticipantsChanged() { networkLinks.requestPaint() }
+                        function onGraphParticipantsChanged() { networkLinks.requestPaint() }
                         function onActiveViewChanged() { networkLinks.requestPaint() }
                     }
                     Connections {
@@ -375,8 +397,7 @@ Item {
                 Timer {
                     interval: 48
                     repeat: true
-                    running: bridge.motionEnabled && root.visible
-                        && root.activeView === "graph" && root.graphParticipants.length > 0
+                    running: root.animateGraph
                     onTriggered: {
                         root.flowPhase = (root.flowPhase + 0.018) % 1
                         networkLinks.requestPaint()
@@ -387,13 +408,13 @@ Item {
                     id: networkCore
                     objectName: "agentNetworkCore"
                     anchors.centerIn: parent
-                    width: Math.min(118 * root.densityScale, parent.width * 0.28, parent.height * 0.38)
+                    width: Math.min(118 * root.densityScale, parent.width * (root.graphParticipants.length > 3 ? 0.21 : 0.28), parent.height * 0.38)
                     height: width
                     visible: root.graphParticipants.length > 0
-                    active: bridge.running || root.graphParticipants.length > 0
+                    active: root.evidence.counts.running > 0
                     energy: root.host.organismEnergy
                     organismState: root.host.organismState
-                    motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
+                    motionEnabled: root.animateGraph
                     accent: root.host.organismAccent
                     secondary: root.host.organismSecondary
                 }
@@ -401,7 +422,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: parent.height * 0.5 + networkCore.height * 0.58
                     spacing: 1
-                    visible: root.graphParticipants.length > 0
+                    visible: root.graphParticipants.length > 0 && parent.height > 260 * root.densityScale
                     Text {
                         text: "GigaCore"
                         color: tokens.ink
@@ -411,7 +432,7 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                     }
                     Text {
-                        text: root.host.organismStateLabel
+                        text: root.showingConfiguredAgents ? root.tr("Каталог", "Catalog") : root.tr("Трасса", "Trace")
                         color: tokens.ink3
                         font.family: tokens.mono
                         font.pixelSize: Math.round(7.5 * root.host.textScale)
@@ -420,30 +441,36 @@ Item {
                 }
 
                 Repeater {
-                    model: root.graphParticipants.slice(0, 6)
+                    model: root.graphParticipants
                     delegate: Button {
                         required property var modelData
                         required property int index
-                        readonly property color agentAccent: modelData.statusColor || tokens.aqua
+                        readonly property color agentAccent: Evidence.ink(modelData.state, tokens)
+                        readonly property string stateLabel: Evidence.label(modelData.state, bridge.language)
                         readonly property point point: root.pointFor(
                             index, Math.min(root.graphParticipants.length, 6), networkArea.width, networkArea.height)
                         objectName: "agentNetworkNode_" + index
-                        width: Math.min(164 * root.densityScale, Math.max(112 * root.densityScale, networkArea.width * 0.36))
+                        width: Math.min(164 * root.densityScale, networkArea.width * 0.47,
+                                        Math.max(112 * root.densityScale, networkArea.width * 0.38))
                         height: 45 * root.densityScale
                         x: Math.max(2, Math.min(networkArea.width - width - 2, point.x - width / 2))
                         y: Math.max(2, Math.min(networkArea.height - height - 2, point.y - height / 2))
-                        Accessible.name: String(modelData.name || "Agent") + " · "
-                            + String(modelData.role || "") + " · " + String(modelData.status || "")
-                        ToolTip.visible: hovered
+                        Accessible.name: modelData.name + " · " + stateLabel + " · " + root.host.agentRoleLabel(modelData)
+                        Accessible.description: modelData.trace.length ? Evidence.detail(modelData.trace[0]) : ""
+                        Accessible.selected: root.selectedAgentId === modelData.id
+                        ToolTip.visible: hovered || visualFocus
                         ToolTip.text: Accessible.name
                         ToolTip.delay: 300
-                        onClicked: root.selectedAgentName = String(modelData.name || "")
+                        onClicked: {
+                            root.traceOnly = false
+                            root.selectedAgentId = root.selectedAgentId === modelData.id ? "" : modelData.id
+                        }
                         background: Rectangle {
                             radius: tokens.radiusPill
-                            color: parent.down ? tokens.surface3 : tokens.surface
-                            border.color: root.selectedAgentName === String(modelData.name || "")
+                            color: parent.down ? tokens.surface2 : Qt.rgba(tokens.surface3.r, tokens.surface3.g, tokens.surface3.b, 0.97)
+                            border.color: parent.visualFocus || root.selectedAgentId === modelData.id
                                 ? parent.agentAccent : tokens.lineStrong
-                            border.width: root.selectedAgentName === String(modelData.name || "") ? 1.5 : 1
+                            border.width: parent.visualFocus || root.selectedAgentId === modelData.id ? 1.5 : 1
                             Behavior on border.color {
                                 ColorAnimation { duration: bridge.motionEnabled ? 170 : 0; easing.type: Easing.OutCubic }
                             }
@@ -454,6 +481,7 @@ Item {
                             anchors.rightMargin: 7 * root.densityScale
                             spacing: 6 * root.densityScale
                             Rectangle {
+                                visible: networkArea.width >= 300 * root.densityScale
                                 Layout.preferredWidth: 25 * root.densityScale
                                 Layout.preferredHeight: 25 * root.densityScale
                                 radius: width / 2
@@ -473,7 +501,8 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 0
                                 Text {
-                                    text: String(modelData.name || "Agent")
+                                    text: modelData.name
+                                    textFormat: Text.PlainText
                                     color: tokens.ink
                                     font.family: tokens.text
                                     font.pixelSize: Math.round(9 * root.host.textScale)
@@ -482,8 +511,8 @@ Item {
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: root.host.agentRoleLabel(modelData)
-                                    color: tokens.ink3
+                                    text: Evidence.label(modelData.state, bridge.language)
+                                    color: Evidence.ink(modelData.state, tokens)
                                     font.family: tokens.text
                                     font.pixelSize: Math.round(7.5 * root.host.textScale)
                                     elide: Text.ElideRight
@@ -517,8 +546,8 @@ Item {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text: root.tr("Граф строится по событиям runtime; без запуска показываются только роли каталога.",
-                                      "The graph follows runtime events; without a run, only catalog roles are shown.")
+                        text: root.tr("Список ролей доступен в каталоге агентов.",
+                                      "Available roles are listed in the agent catalog.")
                         color: tokens.ink4
                         font.family: tokens.mono
                         font.pixelSize: Math.round(8 * root.host.textScale)
@@ -546,14 +575,14 @@ Item {
                         Layout.preferredWidth: 6 * root.densityScale
                         Layout.preferredHeight: 6 * root.densityScale
                         radius: width / 2
-                        color: modelData.kind === "error" ? tokens.fail
-                            : modelData.kind === "tool" ? tokens.aqua : tokens.mint
+                        color: Evidence.ink(modelData.state, tokens)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
                         Text {
-                            text: root.eventTitle(modelData)
+                            text: Evidence.caption(modelData, bridge.language)
+                            textFormat: Text.PlainText
                             color: tokens.ink2
                             font.family: tokens.mono
                             font.pixelSize: Math.round(8.5 * root.host.textScale)
@@ -561,7 +590,8 @@ Item {
                             Layout.fillWidth: true
                         }
                         Text {
-                            text: String(modelData.text || "")
+                            text: Evidence.detail(modelData)
+                            textFormat: Text.PlainText
                             color: tokens.ink4
                             font.family: tokens.text
                             font.pixelSize: Math.round(8 * root.host.textScale)
@@ -611,6 +641,7 @@ Item {
                     }
                     Text {
                         text: modelData.label
+                        textFormat: Text.PlainText
                         color: tokens.ink2
                         font.family: tokens.text
                         font.pixelSize: Math.round(9 * root.host.textScale)
@@ -633,36 +664,64 @@ Item {
             Rectangle { Layout.fillWidth: true; height: 1; color: tokens.rule }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 7 * root.densityScale
-                Rectangle {
-                    Layout.preferredWidth: 6 * root.densityScale
-                    Layout.preferredHeight: 6 * root.densityScale
-                    radius: width / 2
-                    color: bridge.running ? tokens.aqua
-                        : root.participants.length > 0 ? tokens.mint
-                        : root.showingConfiguredAgents ? tokens.cobalt : tokens.ink4
-                }
-                Text {
-                    text: bridge.running
-                        ? root.tr("Оркестрация выполняется", "Orchestration is running")
-                        : root.participants.length > 0
-                            ? root.tr("Последние подтверждённые участники", "Latest verified participants")
-                            : root.showingConfiguredAgents
-                                ? root.tr("Каталог ролей · нет активного запуска", "Configured roles · no active run")
-                            : root.tr("Ожидание данных runtime", "Waiting for runtime data")
-                    color: tokens.ink3
-                    font.family: tokens.mono
-                    font.pixelSize: Math.round(7.5 * root.host.textScale)
-                    elide: Text.ElideRight
+                spacing: 5
+                ColumnLayout {
                     Layout.fillWidth: true
+                    spacing: 1
+                    Text {
+                        objectName: "agentNetworkSelection"
+                        Layout.fillWidth: true
+                        text: root.activeView === "flow"
+                            ? (root.traceAgent ? root.traceAgent.name : root.tr("Все события", "All events")) + " · " + root.runtimeEvents.length
+                            : root.activeView === "tasks" ? root.tr("Шагов: ", "Steps: ") + root.planItems.length
+                            : root.selectedAgent ? root.selectedAgent.name + " · " + Evidence.label(root.selectedAgent.state, bridge.language)
+                            : root.showingConfiguredAgents ? root.tr("Каталог · нет запуска", "Catalog · no active run")
+                            : root.participants.length ? root.tr("Выберите участника", "Select a participant")
+                            : root.summary
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: tokens.ink2
+                        font.family: tokens.text
+                        font.pixelSize: Math.round(9.5 * root.host.textScale)
+                    }
+                    Text {
+                        objectName: "agentNetworkEvidence"
+                        Layout.fillWidth: true
+                        visible: root.activeView === "graph" && root.selectedAgent !== null
+                        text: !root.selectedAgent ? "" : root.selectedAgent.trace.length
+                            ? Evidence.detail(root.selectedAgent.trace[0]) : root.host.agentRoleLabel(root.selectedAgent)
+                        textFormat: Text.PlainText
+                        color: tokens.ink3
+                        font.family: tokens.mono
+                        font.pixelSize: Math.round(8.5 * root.host.textScale)
+                        elide: Text.ElideRight
+                    }
                 }
-                Text {
-                    visible: root.selectedAgentName.length > 0
-                    text: root.selectedAgentName
-                    color: tokens.aqua
-                    font.family: tokens.mono
-                    font.pixelSize: Math.round(8 * root.host.textScale)
-                    elide: Text.ElideRight
+                Button {
+                    objectName: "agentNetworkShowTrace"
+                    visible: (root.activeView === "graph" && root.selectedAgent !== null
+                        && root.selectedAgent.trace.length > 0) || (root.activeView === "flow" && root.traceAgent !== null)
+                    text: root.traceAgent ? root.tr("Все", "All") : root.tr("События", "Trace")
+                    Accessible.name: root.traceAgent ? root.tr("Все события", "Show all events")
+                        : root.tr("События участника", "Show participant events")
+                    onClicked: {
+                        root.traceOnly = !root.traceOnly
+                        root.activeView = "flow"
+                    }
+                    background: Rectangle { radius: tokens.radiusControl; color: tokens.aquaTint; border.color: parent.visualFocus ? tokens.aquaInk : tokens.lineSoft }
+                    contentItem: Text { text: parent.text; color: tokens.aquaInk; font.family: tokens.text; font.pixelSize: Math.round(10 * root.host.textScale); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                }
+                Button {
+                    objectName: "agentNetworkNextPage"
+                    visible: root.activeView === "graph" && root.pageCount > 1
+                    text: (root.graphPage + 1) + "/" + root.pageCount + " ›"
+                    Accessible.name: root.tr("Следующая группа", "Next group") + " · " + text
+                    onClicked: {
+                        root.selectedAgentId = ""
+                        root.graphPage = (root.graphPage + 1) % root.pageCount
+                    }
+                    background: Rectangle { radius: tokens.radiusControl; color: tokens.surface2; border.color: parent.visualFocus ? tokens.aquaInk : tokens.lineSoft }
+                    contentItem: Text { text: parent.text; color: tokens.ink2; font.family: tokens.mono; font.pixelSize: Math.round(10 * root.host.textScale); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 }
             }
         }

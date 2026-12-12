@@ -6,8 +6,9 @@ var scopes = {">":"command", "/":"file", "@":"chat", "#":"agent", "~":"knowledge
 function normalize(v) {
     return String(v === undefined || v === null ? "" : v).toLowerCase().replace(/ё/g,"е").replace(/\\/g,"/").trim()
 }
-function parse(query) {
+function parse(query, availableScopes) {
     var q=normalize(query), scope=scopes[q.charAt(0)] || "all"
+    if(availableScopes && availableScopes.indexOf(scope)<0) scope="all"
     if(scope!=="all") q=q.slice(1).trim()
     return {scope:scope, query:q, tokens:q ? q.split(/\s+/).slice(0,12) : []}
 }
@@ -25,7 +26,7 @@ function fuzzy(title, token) {
     }
     return false
 }
-function score(row, p) {
+function score(row, p, match) {
     var title=normalize(row.title), detail=normalize(row.detail), aliases=normalize(row.aliases)
     if(!p.tokens.length) return 1 + (Number(row.priority)||0)
     var total=title===p.query?120:title.indexOf(p.query)===0?65:0
@@ -34,23 +35,28 @@ function score(row, p) {
         if(at>=0) total+=at===0?36:20
         else if(aliases.indexOf(token)>=0) total+=13
         else if(detail.indexOf(token)>=0) total+=8
-        else if(fuzzy(title,token)) total+=3
+        else if(fuzzy(title,token)) { if(match) match.fuzzy=true; total+=3 }
         else return -1
     }
     return total
 }
-function search(rows, query, limit) {
-    var p=parse(query), found=[], seen=Object.create(null)
+function search(rows, query, limit, availableScopes) {
+    var p=parse(query, availableScopes), found=[], fallback=[], seen=Object.create(null)
     for(var i=0;i<rows.length;i++) {
         var r=rows[i]
         if(!r || !r.id || !r.title || (p.scope!=="all" && r.kind!==p.scope)) continue
         // Unscoped empty query is an action launcher, not a dump of project files.
         if(p.scope==="all" && !p.query && r.kind!=="command") continue
-        var s=score(r,p)
-        if(s<0 || seen[r.id]) continue
+        var hit = {row:r,index:i}
+        hit.score = score(r,p,hit)
+        if(hit.score<0 || seen[r.id]) continue
         seen[r.id]=true
-        found.push({row:r,score:s,index:i})
+        if(hit.fuzzy) fallback.push(hit)
+        else found.push(hit)
     }
+    // Abbreviations are a fallback, not competing actions. A literal file or
+    // chat match must not be displaced by a fuzzy command when it is disabled.
+    if(!found.length) found = fallback
     found.sort(function(a,b){return Number(!!a.row.disabled)-Number(!!b.row.disabled) || b.score-a.score || a.index-b.index})
     return {rows:found.slice(0,Math.max(1,Math.min(100,limit||60))).map(function(x){return x.row}),total:found.length,scope:p.scope}
 }
@@ -75,11 +81,16 @@ function index(commands, files, chats, agents, library, topics, running, languag
     }
     for(i=0;i<files.length;i++) {
         x=files[i]; if(!x.path || x.is_directory) continue
-        rows.push({id:"file:"+x.path,kind:"file",value:x.path,title:x.name||x.path.split("/").pop(),detail:x.path,aliases:x.suffix||"",priority:context&&context.openPath===x.path?10:0})
+        var currentFile = context && context.openPath === x.path
+        rows.push({id:"file:"+x.path,kind:"file",value:x.path,title:x.name||x.path.split("/").pop(),
+                   detail:x.path,aliases:x.suffix||"",priority:currentFile?10:0,
+                   disabled:!!(context && context.dirty && !currentFile)})
     }
     for(i=0;i<chats.length;i++) {
         x=chats[i]; if(!x.id) continue
-        rows.push({id:"chat:"+x.id,kind:"chat",value:x.id,title:x.title||x.id,detail:en?"Saved conversation":"Сохранённый диалог",disabled:!!(running||(context&&context.staged))&&!x.active})
+        rows.push({id:"chat:"+x.id,kind:"chat",value:x.id,title:x.title||x.id,
+                   updated:x.updated,active:!!x.active,detail:en?"Saved conversation":"Сохранённый диалог",
+                   disabled:!!(running||(context&&context.staged))&&!x.active})
     }
     for(i=0;i<agents.length;i++) {
         x=agents[i]; if(!x.name) continue

@@ -142,6 +142,22 @@ def _launch():
         key(Qt.Key_Escape)
         assert composer.hasActiveFocus() and composer.property("text") == "Черновик"
 
+        # Real composer: navigation alone must neither switch the mode nor send
+        # the pending draft. Explicit activation must update the Qt bridge.
+        selector = item("taskModeSelector")
+        controls = {item.objectName(): item for item in selector.childItems()[0].childItems()}
+        controls["modeButton_chat"].forceActiveFocus(Qt.TabFocusReason)
+        key(Qt.Key_Right)
+        assert controls["modeButton_agent"].hasActiveFocus()
+        assert selector.property("mode") == "chat"
+        key(Qt.Key_Return)
+        assert selector.property("mode") == "agent"
+        assert composer.property("text") == "Черновик"
+        key(Qt.Key_Home)
+        key(Qt.Key_Return)
+        assert selector.property("mode") == "chat"
+        assert composer.property("text") == "Черновик"
+
     def probe():
         nonlocal completed
         try:

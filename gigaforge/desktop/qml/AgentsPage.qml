@@ -7,6 +7,10 @@ Item {
     id: root
     property var host
     property alias filterText: agentSearch.text
+    function focusSearch() {
+        agentSearch.forceActiveFocus(Qt.ShortcutFocusReason)
+        agentSearch.selectAll()
+    }
     readonly property var filteredAgents: bridge.agents.filter(function(row) {
         const query = agentSearch.text.trim().toLowerCase()
         return !query || [row.name, row.role, row.roleRu, row.group, row.stage].join(" ").toLowerCase().indexOf(query) >= 0
@@ -58,6 +62,7 @@ Item {
             TextField {
                 id: agentSearch
                 objectName: "geniusAgentSearch"
+                Accessible.name: root.host.tr("Фильтр по имени или роли", "Filter by name or role")
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16

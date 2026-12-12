@@ -44,7 +44,9 @@ The runner never installs the project, a browser or missing test dependencies.
   sum case counts across overlapping suites.
 - **Qt:** run the commands below for offscreen component checks
   (`tests/test_*_qml.py`) and the Jubilee canvas tests. This uses the
-  software renderer; it does not exercise the Windows launcher or GPU.
+  software renderer; it does not exercise the Windows launcher or GPU. The Ubuntu
+  CI job installs EGL/GL, XKB runtime libraries and a deterministic fallback font
+  before importing the PySide6 wheels. Offscreen mode still loads these libraries.
 
 ```sh
 python -m pip install --only-binary=:all: --require-hashes -r ci/qt.lock

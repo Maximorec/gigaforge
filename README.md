@@ -75,6 +75,8 @@ passed as workspace-relative context. Files outside the selected workspace stay
 read-only references.
 
 Shortcuts: `ctrl+n` new chat · `ctrl+k` project search · `ctrl+q` quit.
+See [Wave 5 navigation and modes](docs/NEXT_WAVE5.md) for search scopes,
+keyboard controls and the run evidence view.
 `install-shortcut.bat` puts a proper icon on the Desktop and in the Start Menu
 (`install-shortcut.bat /remove` takes it back).
 
