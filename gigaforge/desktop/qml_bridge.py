@@ -2762,17 +2762,20 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._refresh_chat_sessions()
             self.eventsChanged.emit()
 
-        @Slot(str)
-        def submitPrompt(self, text: str) -> None:
+        @Slot(str, result=bool)
+        def submitPrompt(self, text: str) -> bool:
+            """Let the composer clear a draft only after the backend accepts it."""
             prompt = str(text or "").strip()
             original_prompt = prompt
             attachments = list(self._attached_files)
             if (not prompt and not attachments) or self._running or self._closed or self._credential_busy:
-                return
+                return False
+            if not self._force_offline and not self.connected:
+                return False
             if self._mode == "goal" and not self._goal_runtime_ready:
                 self._status = self._goal_runtime_status
                 self.stateChanged.emit()
-                return
+                return False
             resume_goal_id = self._pending_goal_resume_id if self._mode == "goal" else ""
             self._pending_goal_resume_id = ""
             use_saved_goal_prompt = bool(resume_goal_id and self._last_goal_prompt_is_stored)
@@ -2872,9 +2875,13 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self.eventsChanged.emit()
                 self.stateChanged.emit()
             except Exception as exc:  # noqa: BLE001
+                # Composing previews advances the per-conversation digest.
+                # A rejected prompt must include the same file body on retry.
+                if attachments:
+                    self._attachment_tracker = None
                 self._status = f"Не удалось начать: {type(exc).__name__}: {exc}"
                 self.stateChanged.emit()
-                return
+                return False
 
             def run() -> None:
                 error = ""
@@ -2902,6 +2909,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                     self.runFinished.emit({"error": error})
 
             threading.Thread(target=run, name="gigaforge-qml-run", daemon=True).start()
+            return True
 
         def _engine(self, mode: str) -> Any:
             engine = self._engines.get(mode)
@@ -3119,6 +3127,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def _finish_run(self, payload: Any) -> None:
             error = str((payload or {}).get("error") or "")
             self._running = False
+            if error or self._last_event.get("kind") == "error":
+                # The stream may have failed before the provider received
+                # any content. Honour an explicit re-attachment on retry.
+                self._attachment_tracker = None
             if error and str(self._last_event.get("kind") or "") != "error":
                 # Exceptions raised by stream() do not produce a normal engine event.
                 # Keep the failure in the shared transcript so the chat, floating chat,

@@ -570,7 +570,7 @@ FloatingWindow {
                     text = cleaned
                     cursorPosition = text.length
                 }
-                bridge.setFloatingDraftPending(!!text.trim())
+                // Both composers feed the same draft guard in Main.
             }
             placeholderText: bridge.mode === "chat"
                 ? root.host.tr("Сообщение… · /goal для цели", "Message… · /goal for Goal mode")
@@ -589,7 +589,7 @@ FloatingWindow {
             }
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Return && !(event.modifiers & Qt.ShiftModifier)) {
-                    root.host.sendFloatingChatPrompt()
+                    submitAction.submitFromField()
                     event.accepted = true
                 }
             }
@@ -667,54 +667,14 @@ FloatingWindow {
                     ring: "transparent"
                 }
             }
-            Button {
+            SubmitDraftButton {
+                id: submitAction
                 objectName: "floatingChatSendButton"
-                id: jubileeSend
-                readonly property bool kinetic: root.host.jubileeVisualSettings
-                    && root.host.jubileeVisualSettings.spectrum === "kinetic"
-                text: bridge.running ? root.host.tr("Выполняется", "Working") : root.host.tr("Отправить", "Send")
-                Layout.preferredHeight: 38 * root.host.densityScale
-                enabled: !bridge.synapseDraftPending && (floatingChatComposer.text.trim().length > 0 || bridge.attachments.length > 0)
-                    && !bridge.running
-                Accessible.name: text
+                host: root.host
+                tokens: themeTokens
+                field: floatingChatComposer
+                Layout.preferredWidth: 108 * root.host.densityScale
                 onClicked: root.host.sendFloatingChatPrompt()
-                background: Rectangle {
-                    radius: themeTokens.radiusControl
-                    color: jubileeSend.enabled ? themeTokens.primary : themeTokens.surface3
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: !jubileeSend.enabled ? themeTokens.surface3
-                            : jubileeSend.kinetic ? themeTokens.kineticSendStart : themeTokens.primary }
-                        GradientStop { position: 0.45; color: !jubileeSend.enabled ? themeTokens.surface3
-                            : jubileeSend.kinetic ? themeTokens.kineticSendMiddle : themeTokens.primary }
-                        GradientStop { position: 1; color: !jubileeSend.enabled ? themeTokens.surface3
-                            : jubileeSend.kinetic ? themeTokens.kineticSendEnd : themeTokens.primaryDeep }
-                    }
-                    border.color: jubileeSend.activeFocus ? themeTokens.ink
-                        : !jubileeSend.enabled ? themeTokens.line
-                        : jubileeSend.kinetic ? "#C6D8FF" : themeTokens.lineStrong
-                    border.width: jubileeSend.activeFocus ? 2 : 1
-                    opacity: jubileeSend.down ? 0.84 : 1
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        radius: Math.max(0, parent.radius - 2)
-                        color: "transparent"
-                        border.color: "#60FFFFFF"
-                        visible: jubileeSend.enabled && jubileeSend.hovered
-                    }
-                }
-                contentItem: Text {
-                    text: parent.text + (bridge.running ? "" : "  ↑")
-                    color: !jubileeSend.enabled ? themeTokens.ink4 : jubileeSend.kinetic ? themeTokens.kineticSendInk : themeTokens.actionInk
-                    font.family: themeTokens.text
-                    font.pixelSize: Math.round(9.5 * root.host.textScale)
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    leftPadding: 10
-                    rightPadding: 10
-                }
             }
         }
     }

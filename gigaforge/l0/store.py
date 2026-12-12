@@ -233,6 +233,7 @@ class L0Store:
                 )
                 counts["calls"] += 1
 
+            self._invalidate_repo_maps(conn)
         return counts
 
     def remove_file(self, path: str) -> bool:
@@ -251,13 +252,15 @@ class L0Store:
                 "UPDATE l0_files SET deleted_at = ?, symbols = 0, edges = 0 WHERE file_id = ?",
                 (_now(), fid),
             )
+            self._invalidate_repo_maps(conn)
         return True
 
     def purge_file(self, path: str) -> None:
         """Hard-delete a file row (used by tests and ``--prune``)."""
         fid = file_id_for(path)
         with self.transaction() as conn:
-            conn.execute("DELETE FROM l0_files WHERE file_id = ?", (fid,))
+            if conn.execute("DELETE FROM l0_files WHERE file_id = ?", (fid,)).rowcount:
+                self._invalidate_repo_maps(conn)
 
     # ── reads ────────────────────────────────────────────────────────────
     def file_row(self, path: str) -> Optional[sqlite3.Row]:
@@ -564,7 +567,7 @@ class L0Store:
                         break
 
                     last_id = int(batch["max_id"])
-                    resolved += int(
+                    matched = int(
                         conn.execute(
                             f"""
                             SELECT COUNT(*)
@@ -596,6 +599,9 @@ class L0Store:
                         )
                         """
                     )
+                    if matched:
+                        resolved += matched
+                        self._invalidate_repo_maps(conn)
         finally:
             self.conn.execute(f"DROP TABLE IF EXISTS temp.{batch_table}")
 
@@ -686,21 +692,42 @@ class L0Store:
         ).fetchone()
 
     # ── repo map cache ───────────────────────────────────────────────────
+    @staticmethod
+    def _invalidate_repo_maps(conn: sqlite3.Connection) -> None:
+        # Keep invalidation in the same transaction as the file/graph change.
+        conn.execute(
+            "INSERT INTO l0_meta(key, value) VALUES('repo_map_generation', '1') "
+            "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+        )
+        conn.execute("DELETE FROM l0_repo_map_cache")
+
+    def repo_map_generation(self) -> str:
+        row = self.conn.execute(
+            "SELECT value FROM l0_meta WHERE key = 'repo_map_generation'"
+        ).fetchone()
+        return row[0] if row is not None else "0"
+
     def get_repo_map(self, cache_key: str) -> Optional[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM l0_repo_map_cache WHERE cache_key = ?", (cache_key,)
         ).fetchone()
 
-    def put_repo_map(self, cache_key: str, payload: str, *, tokens: int, symbols: int, rev: str = "") -> None:
+    def put_repo_map(
+        self, cache_key: str, payload: str, *, tokens: int, symbols: int,
+        rev: str = "", generation: str,
+    ) -> None:
         self.conn.execute(
             """
             INSERT INTO l0_repo_map_cache(cache_key, payload, tokens, symbols, built_at, rev)
-            VALUES(?,?,?,?,?,?)
+            SELECT ?,?,?,?,?,?
+            WHERE ? = COALESCE(
+                (SELECT value FROM l0_meta WHERE key = 'repo_map_generation'), '0'
+            )
             ON CONFLICT(cache_key) DO UPDATE SET
               payload=excluded.payload, tokens=excluded.tokens,
               symbols=excluded.symbols, built_at=excluded.built_at, rev=excluded.rev
             """,
-            (cache_key, payload, tokens, symbols, _now(), rev),
+            (cache_key, payload, tokens, symbols, _now(), rev, generation),
         )
 
 

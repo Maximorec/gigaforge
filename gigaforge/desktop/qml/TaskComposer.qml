@@ -55,11 +55,7 @@ GlassCard {
             Item { Layout.fillWidth: true }
             Text {
         font.family: themeTokens.text
-            text: bridge.mode === "goal" && !bridge.goalRuntimeReady
-                ? (bridge.goalRuntimeRunning
-                    ? root.host.tr("Подготавливаю среду Goal…", "Preparing Goal environment…")
-                    : root.host.tr("Для режима Goal проверьте среду в настройках", "Check the Goal environment in Settings"))
-                : root.host.tr("Enter · отправить   Shift+Enter · новая строка",
+            text: root.host.tr("Enter · отправить   Shift+Enter · новая строка",
                             "Enter · send   Shift+Enter · new line")
                 color: inkSoft
                 font.pixelSize: Math.round(9.5 * root.host.textScale)
@@ -90,8 +86,8 @@ GlassCard {
             }
             Text {
                 text: root.host.tr(
-                    "Цель активна · результат будет проверен",
-                    "Goal active · the outcome will be verified"
+                    "Цель · укажите результат и критерии проверки",
+                    "Goal · specify the result and verification criteria"
                 )
                 color: themeTokens.ink3
                 font.family: themeTokens.text
@@ -441,7 +437,7 @@ GlassCard {
             }
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Return && !(event.modifiers & Qt.ShiftModifier)) {
-                    root.host.sendPrompt()
+                    submitAction.submitFromField()
                     event.accepted = true
                 }
             }
@@ -458,8 +454,8 @@ GlassCard {
                 id: modeSelector
                 objectName: "taskModeSelector"
                 objectNamePrefix: "modeButton_"
-                Layout.preferredWidth: (root.workspaceWidth < 620 ? 142 : 156)
-                    * root.host.densityScale
+                Layout.preferredWidth: root.workspaceWidth < 550 ? 148 * root.host.densityScale
+                    : Math.round(157 * Math.max(root.host.densityScale, root.host.textScale * root.host.densityScale))
                 Layout.preferredHeight: (root.compactDock ? 28 : 34) * root.host.densityScale
                 mode: bridge.mode
                 language: root.host.lang
@@ -556,77 +552,23 @@ GlassCard {
             }
             Item { Layout.fillWidth: true }
             Text {
-        font.family: themeTokens.text
-        text: root.host.displayStatusText
+                visible: root.workspaceWidth >= 740
+                font.family: themeTokens.text
+                text: !bridge.running && root.host.showConnectionState
+                    ? root.host.connectionLabel : root.host.displayStatusText
+                textFormat: Text.PlainText
                 color: inkSoft
                 font.pixelSize: Math.round(9.5 * root.host.textScale)
                 elide: Text.ElideRight
-                Layout.maximumWidth: 180 }
-            Button {
+                Layout.maximumWidth: 180
+            }
+            SubmitDraftButton {
+                id: submitAction
                 objectName: "composerSendButton"
-                id: jubileeSend
-                readonly property bool kinetic: root.host.jubileeVisualSettings
-                    && root.host.jubileeVisualSettings.spectrum === "kinetic"
-                text: bridge.mode === "goal" && !bridge.goalRuntimeReady
-                    ? (bridge.goalRuntimeRunning
-                        ? root.host.tr("Подготовка…", "Preparing…")
-                        : root.host.tr("Подготовить Goal", "Prepare Goal"))
-                    : bridge.running ? root.host.tr("В работе…", "Running…")
-                    : bridge.mode === "chat"
-                        ? root.host.tr("Отправить", "Send")
-                        : root.host.tr("Запустить", "Run")
-                Accessible.name: bridge.running
-                    ? root.host.tr("Задача выполняется", "Task is running")
-                    : bridge.mode === "goal" && !bridge.goalRuntimeReady
-                        ? (bridge.goalRuntimeRunning
-                            ? root.host.tr("Среда Goal подготавливается", "Goal environment is preparing")
-                            : root.host.tr("Подготовить среду Goal", "Prepare the Goal environment"))
-                        : root.host.tr("Отправить задачу", "Send task")
-                enabled: !bridge.running && !bridge.goalRuntimeRunning
-                    && (composer.text.trim().length > 0 || bridge.attachments.length > 0)
+                host: root.host
+                tokens: themeTokens
+                field: composer
                 onClicked: root.host.sendPrompt()
-                Layout.preferredHeight: (root.compactDock ? 32 : 38) * root.host.densityScale
-                Layout.preferredWidth: 120 * root.host.densityScale
-                background: Rectangle {
-                    radius: themeTokens.radiusControl
-                    color: jubileeSend.enabled ? themeTokens.primary : themeTokens.surface3
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: !jubileeSend.enabled ? themeTokens.surface3
-                            : jubileeSend.kinetic ? themeTokens.kineticSendStart : themeTokens.primary }
-                        GradientStop { position: 0.45; color: !jubileeSend.enabled ? themeTokens.surface3
-                            : jubileeSend.kinetic ? themeTokens.kineticSendMiddle : themeTokens.primary }
-                        GradientStop { position: 1; color: !jubileeSend.enabled ? themeTokens.surface3
-                            : jubileeSend.kinetic ? themeTokens.kineticSendEnd : themeTokens.primaryDeep }
-                    }
-                    border.color: jubileeSend.activeFocus ? themeTokens.ink
-                        : !jubileeSend.enabled ? themeTokens.line
-                        : jubileeSend.kinetic ? "#C6D8FF" : themeTokens.lineStrong
-                    border.width: jubileeSend.activeFocus ? 2 : 1
-                    opacity: jubileeSend.down ? 0.84 : 1
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        radius: Math.max(0, parent.radius - 2)
-                        color: "transparent"
-                        border.color: "#60FFFFFF"
-                        visible: jubileeSend.enabled && jubileeSend.hovered
-                    }
-                }
-                contentItem: Text {
-        font.family: themeTokens.text
-        text: !bridge.running && bridge.mode === "chat"
-            ? parent.text + "  ↑"
-            : parent.text
-                    color: !jubileeSend.enabled ? themeTokens.ink4 : jubileeSend.kinetic ? themeTokens.kineticSendInk : themeTokens.actionInk
-                    font.pixelSize: Math.round(11 * root.host.textScale)
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    leftPadding: 14
-                    rightPadding: 14
-                    topPadding: 6
-                    bottomPadding: 6 }
             }
         }
     }

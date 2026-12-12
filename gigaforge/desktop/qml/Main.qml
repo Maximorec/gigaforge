@@ -49,7 +49,28 @@ ApplicationWindow {
         navigateTo(pageHistory.entries[pageHistory.cursor], true)
     }
 
-    property var jubileeVisualSettings: JubileeReference.unifiedVisual(visualSettingsStore.values)
+    readonly property bool graphicsForced: typeof safeGraphicsOverride !== "undefined" && safeGraphicsOverride
+    property var visualPreferences: JubileeReference.unifiedVisual(visualSettingsStore.values)
+    readonly property var jubileeVisualSettings: graphicsForced
+        ? Object.assign({}, visualPreferences, { safeGraphics: true }) : visualPreferences
+    readonly property bool needsProvider: !bridge.connected && !bridge.offlinePreview
+    readonly property bool needsGoalSetup: bridge.connected && bridge.mode === "goal" && !bridge.goalRuntimeReady
+    readonly property bool showConnectionState: needsProvider || needsGoalSetup || bridge.offlinePreview
+    readonly property string connectionLabel: bridge.offlinePreview
+        ? tr("Локальная демонстрация", "Local demo")
+        : needsProvider ? tr("Нет подключения", "Not configured")
+        : needsGoalSetup ? (bridge.goalRuntimeRunning ? tr("Подготовка Goal", "Preparing Goal")
+                : tr("Требуется настройка Goal", "Goal setup required"))
+        : bridge.providerLabel
+    readonly property string connectionHint: bridge.offlinePreview
+        ? tr("Ответы по сценарию, без запросов к модели.", "Scripted replies. No model requests.")
+        : needsProvider
+            ? tr("Выберите провайдера и модель для отправки сообщений.", "Choose a provider and model to send messages.")
+        : needsGoalSetup ? tr("Подготовка может скачать компоненты. Черновик останется в поле ввода.",
+                              "Setup may download components. Your draft will stay in the composer.")
+        : bridge.providerLabel + "  ·  " + bridge.modelName
+    readonly property bool hasDraft: !!taskComposer && taskComposer.inputField.length > 0
+        || !!chatFloatingWindow && chatFloatingWindow.inputField.length > 0
     readonly property string jubileeDesignRevision: "Unified / 3 · Stable workspace"
     readonly property bool safeGraphics: jubileeVisualSettings.safeGraphics === true
     readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
@@ -376,6 +397,8 @@ ApplicationWindow {
     // state, colour and motion profile.
     readonly property string organismState: {
         const events = bridge.events
+        if (bridge.mode === "chat" && !events.length && !bridge.running)
+            return bridge.connected ? "awake" : "dormant"
         let taskStart = -1
         for (let index = 0; index < events.length; index++) {
             const row = events[index] || ({})
@@ -613,8 +636,23 @@ ApplicationWindow {
         }
     }
     function setJubileeVisualSettings(values) {
-        jubileeVisualSettings = JubileeReference.unifiedVisual(values)
-        visualSettingsSaveTimer.restart()
+        const next = JubileeReference.unifiedVisual(values)
+        // The emergency launcher setting affects only this process.
+        if (graphicsForced) next.safeGraphics = visualPreferences.safeGraphics
+        const updateNow = visualPreferences.safeGraphics !== next.safeGraphics
+        visualPreferences = next
+        if (updateNow) {
+            visualSettingsSaveTimer.stop()
+            visualSettingsStore.values = Object.assign({}, visualPreferences)
+            visualSettingsStore.sync()
+        } else {
+            visualSettingsSaveTimer.restart()
+        }
+    }
+
+    function enableSafeGraphics() {
+        if (!safeGraphics)
+            setJubileeVisualSettings(Object.assign({}, visualPreferences, { safeGraphics: true }))
     }
     function workspaceIntentLabel(intent) {
         const labels = {
@@ -833,7 +871,7 @@ ApplicationWindow {
                 })
             }
         }
-        if (activity.length || hasCurrentTask || bridge.running)
+        if (bridge.mode === "chat" || activity.length || hasCurrentTask || bridge.running)
             return activity.slice(-8).reverse()
         return bridge.lastSteps.slice(-8).reverse().map(function(step) {
             return {
@@ -931,19 +969,19 @@ ApplicationWindow {
                 return window.cleanUserPrompt(event.text)
         }
         if (bridge.mode === "chat")
-            return window.tr("Начните диалог", "Start a conversation") + " · " + bridge.providerLabel
+            return window.connectionLabel
         const lastGoal = String(bridge.lastGoal || "")
         return !lastGoal || lastGoal === "Пока нет активных задач"
             ? window.tr("Пока нет активных задач", "No active tasks yet")
             : lastGoal
     }
-    readonly property string contextTaskStatus: bridge.mode === "chat"
-        ? (bridge.running ? window.displayStatusText
-            : window.tr("Диалог готов к продолжению", "Conversation ready to continue"))
-        : bridge.running ? window.displayStatusText
+    readonly property string contextTaskStatus: bridge.running ? window.displayStatusText
+        : showConnectionState ? window.connectionHint
+        : bridge.mode === "chat" ? (hasCurrentTask ? window.tr("Диалог открыт", "Conversation open")
+            : window.tr("Введите сообщение или выберите шаблон.", "Enter a message or choose a template."))
         : contextLastTaskReport !== null ? window.taskReportStatus(contextLastTaskReport)
         : bridge.lastSteps.length > 0 ? window.displayRunStatus
-        : window.tr("Готово к новой задаче", "Ready for a new task")
+        : window.tr("Опишите задачу.", "Describe a task.")
     readonly property bool contextProgressVisible: bridge.mode !== "chat"
         && (bridge.running || bridge.lastSteps.length > 0)
     readonly property QtObject agentEvidenceStore: AgentEvidenceStore { source: bridge }
@@ -1007,30 +1045,22 @@ ApplicationWindow {
             ]
         }
         return [
-            { icon: "inspect", tint: themeTokens.aquaTint,
-              title: window.tr("Работа с кодом", "Code work"),
-              detail: window.tr("Реализация и проверка изменений", "Implement and verify changes"),
-              prompt: window.tr(
-                  "Изучи связанный код и реализуй задачу: [опиши желаемый результат]. Запусти подходящие проверки и сообщи об изменённых файлах.",
-                  "Inspect the relevant code and implement this task: [describe the outcome]. Run suitable checks and summarize the changed files.") },
-            { icon: "quality", tint: "#E5EDFF",
-              title: window.tr("Автоматизация", "Automation"),
-              detail: window.tr("Повторяемые задачи без рутины", "Turn repetitive tasks into a flow"),
-              prompt: window.tr(
-                  "Помоги автоматизировать процесс: [опиши повторяемую задачу]. Изучи проект, предложи минимальное надёжное решение и проверь его.",
-                  "Help automate this workflow: [describe the recurring task]. Inspect the project, propose the smallest reliable solution, and verify it.") },
-            { icon: "inspect", tint: "#E5F4ED",
-              title: window.tr("Исследование", "Research"),
-              detail: window.tr("Разобраться в проекте или идее", "Explore a project or idea"),
-              prompt: window.tr(
-                  "Исследуй вопрос: [опиши тему]. Изучи доступные файлы и источники, отдели факты от предположений и представь выводы со ссылками.",
-                  "Research this question: [describe the topic]. Inspect available files and sources, distinguish facts from assumptions, and present linked findings.") },
-            { icon: "create", tint: "#F1E6CC",
-              title: window.tr("Новый агент", "New agent"),
-              detail: window.tr("Специалист для отдельной роли", "A specialist for a focused role"),
-              prompt: window.tr(
-                  "Спроектируй агента для роли [опиши специализацию]: определи его задачи, границы ответственности, необходимые инструменты и критерии качества. Пока не меняй файлы.",
-                  "Design an agent for this role [describe the specialty]: define its tasks, boundaries, tools, and quality criteria. Do not edit files yet.") }
+            { icon: "code", title: window.tr("Разобрать код", "Explain code"),
+              detail: window.tr("Логика и пример использования", "Logic and a usage example"),
+              prompt: window.tr("Объясни, как работает этот код, и приведи пример: [фрагмент кода]",
+                                "Explain how this code works and show an example: [code snippet]") },
+            { icon: "plan", title: window.tr("Составить план", "Make a plan"),
+              detail: window.tr("Шаги, сроки и критерии успеха", "Steps, timing and success criteria"),
+              prompt: window.tr("Составь пошаговый план для задачи: [опиши задачу]. Как проверить результат?",
+                                "Make a step-by-step plan for this task: [describe the task]. How can I verify the result?") },
+            { icon: "search", title: window.tr("Сравнить варианты", "Compare options"),
+              detail: window.tr("Плюсы, ограничения и выбор", "Benefits, limitations and a recommendation"),
+              prompt: window.tr("Сравни [варианты] по стоимости, срокам и рискам. Обоснуй свой выбор.",
+                                "Compare [options] by cost, time and risks. Explain your recommendation.") },
+            { icon: "chat", title: window.tr("Подвести итоги", "Summarize notes"),
+              detail: window.tr("Решения и следующие действия", "Decisions and next steps"),
+              prompt: window.tr("Кратко изложи [заметки]. Отдельно перечисли решения и следующие действия.",
+                                "Summarize [notes]. List decisions and next steps separately.") }
         ]
     }
     readonly property string projectCrumb: {
@@ -1223,11 +1253,13 @@ ApplicationWindow {
 
     function prepareSuggestedTask(prompt) {
         const text = String(prompt || "").trim()
-        if (!text || bridge.running)
-            return
-        bridge.setMode("agent")
-        taskComposer.inputField.text = text
+        if (!text || bridge.running || hasDraft) return
+        const composer = taskComposer.inputField
+        // Templates are drafts, not commands. Never switch modes or submit.
+        composer.text = text
         navigateTo("forge", true)
+        const slot = /\[[^\]]+\]/.exec(text)
+        if (slot) composer.select(slot.index, slot.index + slot[0].length)
     }
 
     function openProjectFile(path) {
@@ -1283,19 +1315,27 @@ ApplicationWindow {
             terminalWindowZ = floatingWindowZCounter
     }
 
-    function sendFloatingChatPrompt() {
-        let prompt = chatFloatingWindow.inputField.text.trim()
+    function submitDraft(field) {
+        if (bridge.running || bridge.credentialBusy) return false
+        if (needsProvider) {
+            openProviders()
+            return false
+        }
+        if (bridge.mode === "goal" && !bridge.goalRuntimeReady) {
+            if (!bridge.goalRuntimeRunning) bridge.startGoalRuntimeSetup()
+            return false
+        }
+        let prompt = field.text.trim()
         if (!prompt && bridge.attachments.length)
             prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
-        if (!prompt || bridge.running || bridge.credentialBusy)
-            return
-        if (bridge.mode === "goal" && !bridge.goalRuntimeReady) {
-            if (!bridge.goalRuntimeRunning)
-                bridge.startGoalRuntimeSetup()
-            return
-        }
-        bridge.submitPrompt(prompt)
-        chatFloatingWindow.inputField.clear()
+        if (!prompt) return false
+        if (!bridge.submitPrompt(prompt)) return false
+        field.clear()
+        return true
+    }
+
+    function sendFloatingChatPrompt() {
+        submitDraft(chatFloatingWindow.inputField)
     }
 
     function runCommand(command) {
@@ -1308,6 +1348,8 @@ ApplicationWindow {
             navigateTo("forge", true)
         } else if (command === "providerSetup") {
             openProviders()
+        } else if (command === "safeGraphics") {
+            enableSafeGraphics()
         } else if (command === "theme") {
             cycleAppearanceTheme()
         } else if (command === "toggleChat") {
@@ -1322,18 +1364,7 @@ ApplicationWindow {
     }
 
     function sendPrompt() {
-        let prompt = taskComposer.inputField.text.trim()
-        if (!prompt && bridge.attachments.length)
-            prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
-        if (!prompt || bridge.running || bridge.credentialBusy)
-            return
-        if (bridge.mode === "goal" && !bridge.goalRuntimeReady) {
-            if (!bridge.goalRuntimeRunning)
-                bridge.startGoalRuntimeSetup()
-            return
-        }
-        bridge.submitPrompt(prompt)
-        taskComposer.inputField.clear()
+        if (!submitDraft(taskComposer.inputField)) return
         activeWorkspaceTab = "dialog"
         activePage = "forge"
     }
@@ -1357,7 +1388,15 @@ ApplicationWindow {
         id: visualSettingsSaveTimer
         interval: 300
         repeat: false
-        onTriggered: visualSettingsStore.values = Object.assign({}, window.jubileeVisualSettings)
+        onTriggered: visualSettingsStore.values = Object.assign({}, window.visualPreferences)
+    }
+
+    // Idempotent by design: repeated keystrokes while the screen is unreadable
+    // must not toggle the problematic renderer back on.
+    Shortcut {
+        sequence: "Ctrl+Shift+F12"
+        autoRepeat: false
+        onActivated: window.enableSafeGraphics()
     }
 
     Shortcut {
@@ -1671,7 +1710,7 @@ ApplicationWindow {
                     color: bridge.connected ? themeTokens.verified : themeTokens.warn
                 }
                 Text {
-                    text: bridge.connectionStatus
+                    text: window.connectionLabel
                     color: themeTokens.graphite
                     font.pixelSize: Math.round(11 * window.textScale)
                     visible: window.width > 1420
@@ -1962,8 +2001,7 @@ ApplicationWindow {
                 densityScale: window.densityScale
                 activePage: window.activePage
                 collapsed: !window.chatHistoryVisible
-                pendingDraft: (!!taskComposer && taskComposer.inputField.length > 0)
-                    || (!!chatFloatingWindow && chatFloatingWindow.inputField.length > 0)
+                pendingDraft: window.hasDraft
                 onSearchDismissed: window.finishHistorySearch(true)
                 onChatOpened: {
                     window.finishHistorySearch(false)
@@ -2006,47 +2044,50 @@ ApplicationWindow {
                         : (window.activePage === "overview" && window.height < 860 ? 4
                             : window.activePage === "overview" && window.height < 900 ? 6 : 12)
                         * window.densityScale
-                    Layout.preferredHeight: window.activePage === "overview"
-                        ? overviewHero.implicitHeight
-                        : pageHeadingRow.implicitHeight
-
-                    GlassCard {
-                        anchors.fill: parent
-                        visible: themeTokens.jubileeTheme && window.activePage === "forge"
-                        surface: "#780A1F2D"
-                        glass: true
-                        inset: 0
-                    }
+                    Layout.preferredHeight: overviewHero.visible
+                        ? overviewHero.implicitHeight : pageHeadingRow.implicitHeight
 
                     HeroStrip {
                         id: overviewHero
                         objectName: "overviewHeroStrip"
                         anchors.fill: parent
-                        visible: window.activePage === "overview"
+                        visible: window.activePage === "overview" || window.activePage === "forge"
                         host: window
                         tokens: themeTokens
-                        eyebrow: window.pageEyebrow
-                        title: window.pageTitle
-                        subtitle: window.pageSubtitle
-                        micro: bridge.projectName + " · "
-                            + bridge.files.length + window.tr(" файлов", " files")
+                        eyebrow: window.activePage === "forge"
+                            ? (bridge.offlinePreview ? window.tr("ДЕМО", "DEMO") : bridge.providerLabel)
+                                + "  ·  " + bridge.modelName
+                            : window.pageEyebrow
+                        title: window.activePage === "forge" && bridge.mode === "chat"
+                            ? forgePage.chatTitle || window.tr("Новый чат", "New chat")
+                            : window.pageTitle
+                        subtitle: window.showConnectionState ? window.connectionHint
+                            : window.activePage === "forge" && bridge.mode === "chat"
+                                ? window.tr("Введите сообщение или прикрепите файл.", "Write a message or attach a file.")
+                                : window.pageSubtitle
                         language: window.lang
-                        phase: window.overviewPhase
-                        phaseLabel: window.overviewPhaseLabel
-                        actionText: window.tr("Новая задача", "New task")
+                        phase: !bridge.running && (window.needsProvider || window.needsGoalSetup) ? "attention"
+                            : bridge.offlinePreview && !window.hasCurrentTask ? "demo" : window.overviewPhase
+                        phaseLabel: !bridge.running && window.showConnectionState
+                            ? window.connectionLabel : window.overviewPhaseLabel
+                        actionText: window.needsProvider
+                            ? window.tr("Выбрать провайдера", "Choose provider")
+                            : window.tr("Перейти к вводу", "Focus composer")
                         textScale: window.textScale
                         densityScale: window.densityScale
                         light: bridge.isLightTheme
-                        motionEnabled: bridge.motionEnabled && window.jubileeVisualSettings.motion !== false
-                        onActionRequested: taskComposer.inputField.forceActiveFocus()
+                        motionEnabled: !window.safeGraphics && bridge.motionEnabled
+                            && window.jubileeVisualSettings.motion !== false
+                        onActionRequested: {
+                            if (window.needsProvider) window.openProviders()
+                            else taskComposer.inputField.forceActiveFocus(Qt.ShortcutFocusReason)
+                        }
                     }
 
                     RowLayout {
                         id: pageHeadingRow
                         anchors.fill: parent
-                        visible: window.activePage !== "overview"
-                        anchors.leftMargin: window.activePage === "overview" ? 12 : 0
-                        anchors.rightMargin: window.activePage === "overview" ? 12 : 0
+                        visible: !overviewHero.visible
                         spacing: 18 * window.densityScale
 
                         ColumnLayout {
@@ -2089,122 +2130,6 @@ ApplicationWindow {
                             }
                         }
 
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 6 * window.densityScale
-                            Item {
-                                id: overviewCoreStage
-                                visible: window.activePage === "forge"
-                                    && mainWorkspacePane.width >= 700
-                                    && window.height >= 760
-                                Layout.preferredWidth: visible
-                                    ? window.activePage === "forge"
-                                        ? Math.min(360, mainWorkspacePane.width * 0.31)
-                                        : mainWorkspacePane.width < 900 ? 220 : 270 : 0
-                                Layout.preferredHeight: visible
-                                    ? window.activePage === "forge"
-                                        ? window.height < 820 ? 92
-                                            : window.height < 900 ? 112 : 142
-                                        : window.height < 820 ? 92
-                                            : window.height < 900 ? 112 : 130 : 0
-                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                                Rectangle {
-                                    visible: overviewPage.taskParticipants.length > 0
-                                    anchors.centerIn: parent
-                                    width: parent.width * 0.92
-                                    height: parent.height * 0.72
-                                    radius: height / 2
-                                    color: "transparent"
-                                    border.color: themeTokens.lineSoft
-                                    border.width: 1
-                                }
-                                LivingCore {
-                                    objectName: "overviewLivingCore"
-                                    anchors.centerIn: parent
-                                    width: Math.min(parent.width * (window.activePage === "forge" ? 0.54 : 0.66),
-                                        parent.height * (window.activePage === "forge" ? 1.12 : 1.35))
-                                    height: width
-                                    organismState: window.organismState
-                                    energy: window.organismEnergy
-                                    active: window.activePage === "overview" || window.activePage === "forge"
-                                    motionEnabled: bridge.motionEnabled && window.jubileeVisualSettings.motion !== false
-                                    accent: window.organismAccent
-                                    secondary: window.organismSecondary
-                                    Accessible.name: window.tr("GigaCore · ", "GigaCore · ") + window.organismStateLabel
-                                    ToolTip.visible: coreStateHover.hovered
-                                    ToolTip.text: window.organismStateLabel
-                                        + (bridge.running ? " · " + window.displayStatusText : "")
-                                    HoverHandler { id: coreStateHover }
-                                }
-                                Repeater {
-                                    id: overviewTaskAgents
-                                    model: overviewPage.taskParticipants
-                                    delegate: Button {
-                                        required property var modelData
-                                        required property int index
-                                        objectName: "overviewTaskAgent_" + index
-                                        readonly property real orbitAngle: -Math.PI / 2
-                                            + (Math.PI * 2 * index / Math.max(1, overviewTaskAgents.count))
-                                        x: parent.width / 2 + Math.cos(orbitAngle) * parent.width * 0.42 - width / 2
-                                        y: parent.height / 2 + Math.sin(orbitAngle) * parent.height * 0.4 - height / 2
-                                        width: 26 * window.densityScale
-                                        height: width
-                                        padding: 2
-                                        Accessible.name: String(modelData.name || "Agent") + " · "
-                                            + String(modelData.role || "") + " · "
-                                            + String(modelData.status || "")
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: Accessible.name
-                                        ToolTip.delay: 350
-                                        onClicked: window.navigateTo("agents", true)
-                                        background: Rectangle {
-                                            radius: width / 2
-                                            color: themeTokens.surface3
-                                            border.color: modelData.statusColor || themeTokens.mint
-                                            border.width: 1
-                                        }
-                                        contentItem: SmartIcon {
-                                            kind: "subagents"
-                                            accent: modelData.statusColor || themeTokens.mint
-                                            selected: true
-                                            ring: "transparent"
-                                        }
-                                        Rectangle {
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            width: 6 * window.densityScale
-                                            height: width
-                                            radius: width / 2
-                                            color: modelData.statusColor || themeTokens.mint
-                                            border.color: themeTokens.field
-                                            border.width: 1
-                                        }
-                                    }
-                                }
-                            }
-                            Text {
-                                objectName: "overviewTeamStatus"
-                                visible: window.activePage === "forge"
-                                text: overviewPage.taskParticipants.length === 1
-                                    ? String(overviewPage.taskParticipants[0].name || "Agent") + " · "
-                                        + String(overviewPage.taskParticipants[0].status || "")
-                                    : overviewPage.taskParticipants.length > 1
-                                        ? overviewPage.taskParticipants.length
-                                            + window.tr(" в команде", " in team")
-                                        : window.organismStateLabel
-                                color: overviewPage.taskParticipants.length > 0
-                                    ? overviewPage.taskParticipants[0].statusColor || themeTokens.mint
-                                    : window.organismAccent
-                                font.family: themeTokens.mono
-                                font.pixelSize: Math.round(8.5 * window.textScale)
-                                font.letterSpacing: 0.45
-                                font.bold: true
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                                Layout.topMargin: -2 * window.densityScale
-                            }
-                        }
                     }
                 }
 
@@ -2248,6 +2173,7 @@ ApplicationWindow {
                 }
 
                 Rectangle {
+                    visible: window.activePage !== "forge"
                     Layout.fillWidth: true
                     Layout.leftMargin: 24 * window.densityScale
                     Layout.rightMargin: 24 * window.densityScale
@@ -2406,13 +2332,44 @@ ApplicationWindow {
             }
             Text {
                 font.family: themeTokens.text
-                text: !bridge.goalRuntimeReady
-                    ? window.goalRuntimeStatusLabel(bridge.goalRuntimeStatus)
-                    : bridge.startupMessage || window.displayStatusText
+                objectName: "workspaceStatus"
+                text: window.graphicsForced
+                    ? window.tr("Безопасная графика · только для этого запуска", "Safe graphics · this launch only")
+                    : bridge.mode === "goal" && !bridge.goalRuntimeReady && !window.needsProvider
+                        ? window.goalRuntimeStatusLabel(bridge.goalRuntimeStatus)
+                        : bridge.offlinePreview ? window.connectionHint
+                        : bridge.startupMessage || (window.needsProvider ? window.connectionHint : window.displayStatusText)
+                textFormat: Text.PlainText
                 color: inkSoft
                 font.pixelSize: Math.round(9.5 * window.textScale)
                 elide: Text.ElideRight
                 Layout.fillWidth: true
+            }
+            Button {
+                id: graphicsRecovery
+                objectName: "safeGraphicsAction"
+                text: window.safeGraphics ? window.tr("Безопасная графика включена", "Safe graphics on")
+                    : window.tr("Упростить графику", "Use safe graphics") + "   Ctrl+Shift+F12"
+                enabled: !window.safeGraphics
+                Layout.preferredHeight: 22
+                Accessible.description: window.tr("Отключить световые эффекты. Вернуть их можно в настройках.",
+                                                 "Disable lighting effects. Restore them in Settings.")
+                ToolTip.visible: hovered || visualFocus
+                ToolTip.text: Accessible.description
+                onClicked: window.enableSafeGraphics()
+                background: Rectangle {
+                    radius: themeTokens.radiusControl
+                    color: graphicsRecovery.hovered ? themeTokens.surface3 : "transparent"
+                    border.color: graphicsRecovery.visualFocus ? themeTokens.primaryInk : "transparent"
+                }
+                contentItem: Text {
+                    text: graphicsRecovery.text
+                    color: window.safeGraphics ? themeTokens.primaryInk : themeTokens.ink2
+                    font.family: themeTokens.text
+                    font.pixelSize: Math.round(9.5 * window.textScale)
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
         }
     }
@@ -2549,6 +2506,7 @@ ApplicationWindow {
                     { key: "Ctrl+Shift+J", action: "Открыть консоль проекта", actionEn: "Open project terminal" },
                     { key: "Ctrl+S", action: "Сохранить файл в редакторе", actionEn: "Save file in the editor" },
                     { key: "Enter / Shift+Enter", action: "Отправить / новая строка", actionEn: "Send / new line" },
+                    { key: "Ctrl+Shift+F12", action: "Включить безопасную графику", actionEn: "Enable safe graphics" },
                     { key: "Ctrl+/", action: "Эта подсказка", actionEn: "This guide" }
                 ]
                 delegate: RowLayout {

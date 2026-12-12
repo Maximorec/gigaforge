@@ -126,6 +126,8 @@ Item {
             Layout.fillWidth: true
         }
         CheckBox {
+            objectName: "safeGraphicsPreference"
+            enabled: !root.host.graphicsForced
             text: root.tr("Безопасная графика", "Safe graphics")
             checked: root.visualSettings.safeGraphics === true
             onToggled: root.setValue("safeGraphics", checked)
@@ -133,7 +135,11 @@ Item {
         }
         Text {
             visible: root.visualSettings.safeGraphics === true
-            text: root.tr("Световая анимация приостановлена; чат, код и агенты работают как обычно.", "Light animation paused; chat, code and agents work normally.")
+            text: root.host.graphicsForced
+                ? root.tr("Временный режим запуска. Чтобы вернуть обычную графику, перезапустите без GIGAFORGE_SAFE_GRAPHICS=1.",
+                          "Temporary startup override. To restore normal graphics, restart without GIGAFORGE_SAFE_GRAPHICS=1.")
+                : root.tr("Статический фон. Снимите флажок, чтобы вернуть световые эффекты.",
+                          "Static background. Uncheck to restore lighting effects.")
             color: tokens.ink2
             font.pixelSize: Math.round(10 * root.host.textScale)
             wrapMode: Text.WordWrap

@@ -26,9 +26,7 @@ Item {
     readonly property real networkPanelMinimumWorkspaceWidth:
         ((bridge.mode === "chat" ? 300 : 390) + 12 + 24) * root.host.densityScale
             + (bridge.mode === "chat" ? 260 : 340)
-    readonly property real headerCoreSize: Math.round(
-        Math.max(52, Math.min(96, root.width * 0.105)) * root.host.densityScale
-    )
+    readonly property real headerCoreSize: 44 * root.host.densityScale
     signal projectFolderRequested()
 
     readonly property string sessionIdentity: bridge.projectPath + "|" + bridge.activeSessionId
@@ -189,89 +187,29 @@ Item {
             }
             RowLayout {
                 objectName: "forgeConversationHeader"
-                visible: bridge.mode === "chat" && !root.finding
+                visible: bridge.mode === "chat" && !root.finding && transcript.count > 0
                 Layout.fillWidth: true
                 spacing: 9 * root.host.densityScale
-                LivingCore {
-                    objectName: "conversationLivingCore"
-                    Layout.preferredWidth: root.headerCoreSize
-                    Layout.preferredHeight: root.headerCoreSize
-                    active: root.host.activePage === "forge"
-                    energy: root.host.organismEnergy
-                    organismState: root.host.organismState
-                    motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
-                    accent: root.host.organismAccent
-                    secondary: root.host.organismSecondary
-                    Accessible.name: root.host.tr("GigaCore · ", "GigaCore · ")
-                        + root.host.organismStateLabel
-                }
-                ColumnLayout {
-                    spacing: 1 * root.host.densityScale
-                    Text {
-                        text: bridge.mode === "chat"
-                            ? root.host.tr("ДИАЛОГ", "CONVERSATION")
-                            : bridge.mode === "agent"
-                                ? root.host.tr("ЗАДАЧА АГЕНТА", "AGENT TASK")
-                                : root.host.tr("ДОЛГОСРОЧНАЯ ЦЕЛЬ", "LONG-LIVED GOAL")
-                        color: ink
-                        font.pixelSize: Math.round(14 * root.host.textScale)
-                        font.bold: true
-                    }
-                    RowLayout {
-                        objectName: "conversationOrganismStatus"
-                        spacing: 5 * root.host.densityScale
-                        Rectangle {
-                            Layout.preferredWidth: 6 * root.host.densityScale
-                            Layout.preferredHeight: 6 * root.host.densityScale
-                            radius: width / 2
-                            color: root.host.organismAccent
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: bridge.motionEnabled ? 260 : 0
-                                    easing.type: Easing.OutCubic
-                                }
-                            }
-                        }
-                        Text {
-                            text: root.host.organismStateLabel
-                            color: inkSoft
-                            font.family: themeTokens.mono
-                            font.pixelSize: Math.round(8 * root.host.textScale)
-                            font.letterSpacing: 0.45
-                        }
-                        Text {
-                            visible: bridge.running && String(root.host.displayStatusText || "").length > 0
-                            text: "· " + root.host.displayStatusText
-                            color: inkSoft
-                            font.pixelSize: Math.round(8.5 * root.host.textScale)
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                    }
-                    Text {
-                        objectName: "conversationTitle"
-                        textFormat: Text.PlainText
-                        text: bridge.running ? root.host.displayStatusText
-                            : bridge.mode === "chat"
-                                ? root.chatTitle || root.host.tr("История проекта и новый диалог", "Project history and new conversations")
-                                : bridge.mode === "agent"
-                                    ? root.host.tr("Один проверяемый цикл разработки", "One verifiable development cycle")
-                                    : root.host.tr("Цикл продолжается до подтверждённого результата", "The loop continues to a verified outcome")
-                        color: inkSoft
-                        font.pixelSize: Math.round(10.5 * root.host.textScale)
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-                }
-                Item { Layout.fillWidth: true }
                 Text {
-    font.family: themeTokens.text
-    visible: bridge.mode !== "chat"
-    text: bridge.approvalMode === "ask"
-        ? root.host.tr("Ask · подтверждение правок", "Ask · approve edits")
-        : root.host.tr("Always allow · автоприменение", "Always allow · apply edits")
-                    color: inkSoft
-                    font.pixelSize: Math.round(9.5 * root.host.textScale) }
+                    objectName: "conversationTitle"
+                    textFormat: Text.PlainText
+                    text: root.chatTitle || root.host.tr("Диалог", "Conversation")
+                    color: themeTokens.ink
+                    font.family: themeTokens.text
+                    font.bold: true
+                    font.pixelSize: Math.round(12 * root.host.textScale)
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+                Text {
+                    visible: bridge.running
+                    text: root.host.displayStatusText
+                    textFormat: Text.PlainText
+                    color: themeTokens.ink2
+                    font.pixelSize: Math.round(10 * root.host.textScale)
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: root.width * 0.3
+                }
                 Button {
                     id: findButton
                     objectName: "openTranscriptFind"
@@ -348,9 +286,12 @@ Item {
                 Layout.preferredHeight: visible ? 30 * root.host.densityScale : 0
                 host: root.host
             }
-            Rectangle { Layout.fillWidth: true
+            Rectangle {
+                visible: bridge.mode !== "chat" || transcript.count > 0
+                Layout.fillWidth: true
                 height: 1
-                color: themeTokens.rule }
+                color: themeTokens.rule
+            }
             SplitView {
                 id: taskWorkspaceBody
                 objectName: "forgeTaskSplit"
@@ -820,279 +761,14 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                     }
                 }
-                ColumnLayout {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 40, 820)
-                    spacing: (root.host.width < 1320 ? 8 : 12) * root.host.densityScale
-                    visible: bridge.events.length === 0
-
-                    RowLayout {
-                        objectName: "chatWelcomeHero"
-                        Layout.fillWidth: true
-                        spacing: (root.host.width < 1320 ? 14 : 22) * root.host.densityScale
-                        Rectangle {
-                            Layout.preferredWidth: root.host.width < 1320
-                                ? 84 * root.host.densityScale : 132 * root.host.densityScale
-                            Layout.preferredHeight: Layout.preferredWidth
-                            radius: width / 2
-                            color: themeTokens.surface2
-                            border.color: themeTokens.lineStrong
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: themeTokens.aquaTint }
-                                GradientStop { position: 1.0; color: themeTokens.mintTint }
-                            }
-                            LivingCore {
-                                anchors.fill: parent
-                                anchors.margins: 5 * root.host.densityScale
-                                energy: 0.2
-                                accent: themeTokens.aqua
-                                secondary: themeTokens.cobalt
-                                active: bridge.motionEnabled
-                                motionEnabled: bridge.motionEnabled && root.host.jubileeVisualSettings.motion !== false
-                            }
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 7 * root.host.densityScale
-                            RowLayout {
-                                spacing: 6
-                                Rectangle {
-                                    width: 6
-                                    height: 6
-                                    radius: 3
-                                    color: bridge.running ? themeTokens.aqua : themeTokens.mint
-                                }
-                                Text {
-                                    text: root.host.tr("GIGAFORGE · ГОТОВ К РАБОТЕ", "GIGAFORGE · READY TO WORK")
-                                    color: themeTokens.ink3
-                                    font.family: themeTokens.mono
-                                    font.pixelSize: Math.round(8 * root.host.textScale)
-                                    font.letterSpacing: 0.9
-                                }
-                            }
-                            Text {
-                                text: bridge.mode === "chat"
-                                    ? root.host.tr("Чем займёмся?", "What can we work on?")
-                                    : root.host.tr("Начните с одной задачи", "Start with one task")
-                                color: ink
-                                font.family: themeTokens.display
-                                font.pixelSize: Math.round((root.host.width < 1320 ? 24 : 29) * root.host.textScale)
-                                font.bold: true
-                                Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                            }
-                            Text {
-                                text: bridge.mode === "chat"
-                                    ? root.host.tr("Идеи, проект и исследования — в одном живом рабочем пространстве.",
-                                                "Ideas, project work and research — together in one live workspace.")
-                                    : bridge.mode === "agent"
-                                        ? root.host.tr("Опишите задачу для одного цикла работы и проверки.",
-                                                    "Describe a task for one focused cycle of work and verification.")
-                                        : root.host.tr("Задайте измеримый результат — Goal будет проверять каждый цикл.",
-                                                    "Define an outcome for Goal to verify after each cycle.")
-                                color: inkSoft
-                                font.family: themeTokens.text
-                                font.pixelSize: Math.round(10.5 * root.host.textScale)
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: 560
-                                wrapMode: Text.WordWrap
-                            }
-                            RowLayout {
-                                Layout.topMargin: 2 * root.host.densityScale
-                                spacing: 6 * root.host.densityScale
-                                Rectangle {
-                                    Layout.preferredWidth: 22
-                                    Layout.preferredHeight: 22
-                                    radius: 11
-                                    color: themeTokens.aquaTint
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "▣"
-                                        color: themeTokens.aquaInk
-                                        font.pixelSize: 10
-                                    }
-                                }
-                                Text {
-                                    text: bridge.projectName
-                                    color: themeTokens.ink
-                                    font.family: themeTokens.text
-                                    font.pixelSize: Math.round(9.5 * root.host.textScale)
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    text: "· " + bridge.files.length + root.host.tr(" файлов в контексте", " project files in context")
-                                    color: themeTokens.ink3
-                                    font.family: themeTokens.text
-                                    font.pixelSize: Math.round(8.5 * root.host.textScale)
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
-                                Button {
-                                    objectName: "welcomeSwitchProjectButton"
-                                    text: root.host.tr("Сменить", "Switch")
-                                    Accessible.name: root.host.tr("Сменить текущий проект", "Switch the current project")
-                                    onClicked: root.projectFolderRequested()
-                                    background: Rectangle {
-                                        radius: themeTokens.radiusPill
-                                        color: parent.hovered ? themeTokens.mintTint : "transparent"
-                                    }
-                                    contentItem: Text {
-                                        text: parent.text
-                                        color: themeTokens.primaryDeep
-                                        font.family: themeTokens.text
-                                        font.pixelSize: Math.round(8.5 * root.host.textScale)
-                                        font.bold: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
-                                        leftPadding: 8
-                                        rightPadding: 8
-                                    }
-                                }
-                            }
+                        StarterPanel {
+                            anchors.fill: parent
+                            visible: transcript.count === 0 && !bridge.running
+                            host: root.host
+                            tokens: themeTokens
+                            onProjectRequested: root.projectFolderRequested()
                         }
                     }
-                    GridLayout {
-                        objectName: "forgeStarterGrid"
-                        Layout.fillWidth: true
-                        columns: width < 560 ? 1 : 2
-                        columnSpacing: 10 * root.host.densityScale
-                        rowSpacing: (root.host.width < 1320 ? 6 : 10) * root.host.densityScale
-                        Repeater {
-                            objectName: "forgeStarterRepeater"
-                            model: root.host.forgeStarters
-                            delegate: Button {
-                                required property int index
-                                required property var modelData
-                                objectName: "forgeStarterButton_" + index
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: (root.host.width < 1320 ? 78 : 96) * root.host.densityScale
-                                padding: 0
-                                Accessible.name: modelData.title + ". " + modelData.detail
-                                onClicked: {
-                                    composer.text = modelData.prompt
-                                    composer.forceActiveFocus()
-                                }
-
-                                background: Rectangle {
-                                    radius: themeTokens.radiusControl
-                                    color: parent.down ? themeTokens.emberTint
-                                         : parent.hovered
-                                             ? Qt.rgba(modelData.tint.r, modelData.tint.g, modelData.tint.b, 0.34)
-                                             : themeTokens.surface2
-                                    border.color: parent.activeFocus ? ocean
-                                                 : parent.down ? themeTokens.ember
-                                                 : parent.hovered ? themeTokens.lineStrong : themeTokens.lineSoft
-                                    border.width: parent.activeFocus ? 2 : 1
-                                    Behavior on color { ColorAnimation { duration: bridge.motionEnabled ? 140 : 0 } }
-                                    Behavior on border.color { ColorAnimation { duration: bridge.motionEnabled ? 140 : 0 } }
-                                }
-
-                                contentItem: RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 13 * root.host.densityScale
-                                    spacing: 11 * root.host.densityScale
-                                    Rectangle {
-                                        Layout.preferredWidth: 34 * root.host.densityScale
-                                        Layout.preferredHeight: 34 * root.host.densityScale
-                                        radius: themeTokens.radius
-                                        color: modelData.tint
-                                        Item {
-                                            anchors.centerIn: parent
-                                            width: 20
-                                            height: 20
-                                            visible: modelData.icon === "inspect"
-                                            Rectangle {
-                                                x: 2
-                                                y: 2
-                                                width: 11
-                                                height: 11
-                                                radius: 6
-                                                color: "transparent"
-                                                border.color: ocean
-                                                border.width: 2
-                                            }
-                                            Rectangle {
-                                                x: 12
-                                                y: 12
-                                                width: 6
-                                                height: 2
-                                                radius: 1
-                                                rotation: 45
-                                                color: ocean
-                                            }
-                                        }
-                                        Item {
-                                            anchors.centerIn: parent
-                                            width: 20
-                                            height: 20
-                                            visible: modelData.icon === "create"
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: 2
-                                                height: 13
-                                                radius: 1
-                                                color: ocean
-                                            }
-                                            Rectangle {
-                                                anchors.centerIn: parent
-                                                width: 13
-                                                height: 2
-                                                radius: 1
-                                                color: ocean
-                                            }
-                                        }
-                                        Item {
-                                            anchors.centerIn: parent
-                                            width: 20
-                                            height: 20
-                                            visible: modelData.icon === "quality"
-                                            Rectangle {
-                                                x: 2
-                                                y: 9
-                                                width: 7
-                                                height: 2
-                                                radius: 1
-                                                rotation: 45
-                                                color: ocean
-                                            }
-                                            Rectangle {
-                                                x: 6
-                                                y: 9
-                                                width: 12
-                                                height: 2
-                                                radius: 1
-                                                rotation: -45
-                                                color: ocean
-                                            }
-                                        }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 4 * root.host.densityScale
-                                        Text {
-                                            text: modelData.title
-                                            color: ink
-                                            font.family: themeTokens.text
-                                            font.pixelSize: Math.round(12 * root.host.textScale)
-                                            font.bold: true
-                                        }
-                                        Text {
-                                            text: modelData.detail
-                                            color: inkSoft
-                                            font.family: themeTokens.text
-                                            font.pixelSize: Math.round(10 * root.host.textScale)
-                                            wrapMode: Text.WordWrap
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
                 }
 
                 AgentNetworkPanel {
@@ -1104,7 +780,7 @@ Item {
                     // the idle graph out of short layouts and off the draft.
                     visible: root.width >= root.networkPanelMinimumWorkspaceWidth
                         && (bridge.mode === "chat"
-                            ? (bridge.running || (root.width >= 840
+                            ? (bridge.running || (root.width >= 840 && root.host.width >= 1120
                                 && taskWorkspaceBody.height >= 330 * root.host.densityScale))
                             : bridge.agentNetworkPanelVisible)
                     SplitView.preferredWidth: visible
@@ -1124,6 +800,7 @@ Item {
                 }
             }
             RowLayout {
+                visible: bridge.running || (bridge.mode !== "chat" && root.host.hasCurrentTask)
                 Layout.fillWidth: true
                 spacing: 10 * root.host.densityScale
                 Rectangle {

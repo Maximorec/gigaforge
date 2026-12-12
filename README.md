@@ -20,11 +20,27 @@ L2  main model      planning, diff authoring, repair
 ```bash
 pip install -e .                      # once
 start.bat                             # Windows: opens the Jubilee desktop workspace
+start-safe.bat                        # Windows: one launch with software rendering
 gigaforge desktop                     # same primary workspace
 gigaforge-desktop                     # or the installed script
 python -m gigaforge.desktop           # or by module
 gigaforge desktop --ui tk             # legacy Tk fallback
 ```
+
+**Чёрные области, цветные полосы или нечитаемое окно?** Закройте приложение
+и запустите `start-safe.bat` вместо ярлыка. Для запуска из терминала на Linux
+или macOS: `GIGAFORGE_SAFE_GRAPHICS=1 python -m gigaforge.desktop`.
+Это разовый запуск Qt с программной отрисовкой без фона WebEngine.
+Сохранённые настройки не меняются. Если окно уже открыто, **Ctrl+Shift+F12**
+отключит эффекты и сохранит этот выбор. Снова включить их можно в настройках
+Jubilee, сняв флажок «Безопасная графика» при обычном запуске.
+
+**Display recovery:** `start-safe.bat` sets `GIGAFORGE_SAFE_GRAPHICS=1` for
+one launch, before Qt initializes. It does not change the provider or select
+`--offline` (scripted demo). **Ctrl+Shift+F12** disables visual effects in
+the current window and saves the preference; it cannot switch an already
+running application to the software renderer. Restore effects in Jubilee
+settings after a normal launch.
 
 The launcher provisions Qt Quick on first start. Jubilee runs as a native
 Qt Quick/QML surface and connects directly to the local runtime; the animated

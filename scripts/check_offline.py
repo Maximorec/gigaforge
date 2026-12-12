@@ -28,6 +28,8 @@ NATIVE = (
     "symbiosis_integration",
     "energetics_integration",
     "parallel_tools",
+    "repo_map_core",
+    "l0_dangling_edges",
     "observation_cache",
     "observation_cache_wiring",
     *PROTOCOL,

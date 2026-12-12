@@ -1278,9 +1278,12 @@ Item {
     Loader {
         id: referenceLoader
         objectName: "referencePhotonicLoader"
-        parent: root.Window.window ? root.Window.window.contentItem : root
+        // Keep every decorative renderer in the background's stacking context.
+        // A missing alpha channel (or a fully opaque WebEngine frame) must
+        // never paint over a native control, dialog, or the user's text.
+        parent: root
         anchors.fill: parent
-        z: 50
+        z: 3
         enabled: false
         active: root.referenceRequested && root.referenceAllowed && root.hardwareRendering && !root.referenceFailure.length
         visible: active && status !== Loader.Error && (!item || !item.failed)
@@ -2238,7 +2241,7 @@ Item {
     Timer {
         interval: 300
         repeat: true
-        running: root.active && root.visible && root.windowActive
+        running: root.active && root.visible && root.windowActive && root.fieldIntensity > 0
         onTriggered: root.refreshSceneTargets()
     }
 

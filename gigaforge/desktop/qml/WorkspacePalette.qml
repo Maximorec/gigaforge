@@ -48,6 +48,8 @@ Popup {
         { id: "providerSetup", ru: "Провайдер и модель", en: "Provider and model", key: "",
           aliases: "base url api endpoint подключения сервер openai anthropic ollama" },
         { id: "theme", ru: "Сменить тему", en: "Cycle theme", key: "" },
+        { id: "safeGraphics", ru: "Включить безопасную графику", en: "Enable safe graphics", key: "Ctrl+Shift+F12",
+          aliases: "фон мерцание артефакты gpu black screen flicker static" },
         { id: "help", ru: "Сочетания клавиш", en: "Keyboard shortcuts", key: "Ctrl+/" }
     ]
 

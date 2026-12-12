@@ -215,41 +215,19 @@ Item {
                         Layout.topMargin: 10 * root.host.densityScale
                         spacing: 6 * root.host.densityScale
                         Repeater {
-                            model: [
-                                {
-                                    titleRu: "Карта проекта",
-                                    titleEn: "Project map",
-                                    promptRu: "Изучи структуру проекта: выдели ключевые модули, точки входа и связи между ними. Ничего не изменяй; подготовь краткую карту с путями к файлам.",
-                                    promptEn: "Explore the project structure: identify key modules, entry points, and how they connect. Do not change anything; prepare a concise map with file paths.",
-                                    tone: themeTokens.cobalt
-                                },
-                                {
-                                    titleRu: "Проверить изменения",
-                                    titleEn: "Review changes",
-                                    promptRu: "Проведи обзор текущих изменений проекта. Найди возможные ошибки и риски, укажи файлы и строки. Ничего не изменяй.",
-                                    promptEn: "Review the current project changes. Identify possible bugs and risks with file and line references. Do not modify files.",
-                                    tone: themeTokens.amber
-                                },
-                                {
-                                    titleRu: "План улучшений",
-                                    titleEn: "Improvement plan",
-                                    promptRu: "Проанализируй проект и составь приоритетный план улучшений с обоснованием. Ничего не изменяй.",
-                                    promptEn: "Analyze the project and create a prioritized improvement plan with rationale. Do not modify anything.",
-                                    tone: themeTokens.lilac
-                                }
-                            ]
+                            model: root.host.forgeStarters
                             delegate: Button {
                                 id: suggestedTaskButton
                                 required property var modelData
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 34 * root.host.densityScale
-                                Accessible.name: root.host.tr("Подготовить задачу: ", "Prepare task: ")
-                                    + (root.host.lang === "en" ? modelData.titleEn : modelData.titleRu)
-                                ToolTip.visible: hovered
-                                ToolTip.text: root.host.lang === "en" ? modelData.promptEn : modelData.promptRu
-                                ToolTip.delay: 650
-                                onClicked: root.host.prepareSuggestedTask(
-                                    root.host.lang === "en" ? modelData.promptEn : modelData.promptRu)
+                                enabled: !bridge.running && !root.host.hasDraft
+                                Accessible.name: root.host.tr("Черновик: ", "Draft: ") + modelData.title
+                                ToolTip.visible: hovered || visualFocus
+                                ToolTip.text: modelData.detail
+                                ToolTip.delay: 450
+                                onClicked: root.host.prepareSuggestedTask(modelData.prompt)
+                                Keys.onReturnPressed: click()
                                 background: Rectangle {
                                     radius: themeTokens.radiusPill
                                     color: suggestedTaskButton.hovered ? themeTokens.surface3 : themeTokens.surface2
@@ -264,10 +242,10 @@ Item {
                                         Layout.preferredWidth: 7
                                         Layout.preferredHeight: 7
                                         radius: themeTokens.radiusPill
-                                        color: modelData.tone
+                                        color: themeTokens.primaryInk
                                     }
                                     Text {
-                                        text: root.host.lang === "en" ? modelData.titleEn : modelData.titleRu
+                                        text: modelData.title
                                         color: suggestedTaskButton.hovered ? themeTokens.ink : themeTokens.ink2
                                         font.family: themeTokens.text
                                         font.pixelSize: Math.round(9.5 * root.host.textScale)

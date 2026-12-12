@@ -84,6 +84,7 @@ Item {
     // Uncompiled; only an explicit shader error should activate the Canvas core.
     readonly property bool shaderFailed: coreShader.status === ShaderEffect.Error
     readonly property bool useGpuCore: hardwareRendering && !shaderFailed && !sculpted
+        && (!Window.window || Window.window.safeGraphics !== true)
     readonly property string rendererName: sculpted ? "Anima · Canvas 3D projection" : useGpuCore ? "Qt Quick GPU · QSB" : "Canvas 2D"
     readonly property int graphicsApiCode: GraphicsInfo.api
     readonly property int shaderStatusCode: coreShader.status

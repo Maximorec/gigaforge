@@ -82,6 +82,11 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
     # The Basic style is QML-native and consistent across platforms; the Windows
     # native Controls plugin is not bundled by every Python Qt distribution.
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+    # Emergency recovery must work even when no part of Settings is legible.
+    # Select software rendering before creating the first Qt application.
+    safe_graphics = os.environ.get("GIGAFORGE_SAFE_GRAPHICS", "").strip() == "1"
+    if safe_graphics:
+        os.environ["QT_QUICK_BACKEND"] = "software"
     qt_status = ensure_qt_quick_runtime(auto_install=True)
     if not qt_status.available:
         logging.error("Qt Quick setup failed: %s", qt_status.detail)
@@ -91,7 +96,7 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
     QGuiApplication, QQmlApplicationEngine = applications
     # Qt WebEngine Quick must initialize before QGuiApplication. It is optional.
     reference_webengine_available = False
-    if QGuiApplication.instance() is None:
+    if not safe_graphics and QGuiApplication.instance() is None:
         try:
             if _QObject.__module__.startswith("PySide6"):
                 from PySide6.QtWebEngineQuick import QtWebEngineQuick
@@ -159,6 +164,7 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
     # the engine has destroyed its QML tree, including bindings run on close.
     bridge.setParent(engine)
     engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("safeGraphicsOverride", safe_graphics)
     engine.rootContext().setContextProperty("referenceWebEngineAvailable", reference_webengine_available)
 
     def report_qml_warnings(warnings: Any) -> None:
@@ -181,7 +187,10 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
         ctx.close()
         return 3
     interaction_filter = _install_scene_interaction_filter(window, living_field)
-    bridge.startGoalRuntimeSetup()
+    # A read-only window has no Goal to run. Do not start dependency installs
+    # or overwrite connection feedback with unrelated package setup errors.
+    if bridge.connected:
+        bridge.startGoalRuntimeSetup()
     app.aboutToQuit.connect(bridge.shutdown)
     try:
         return int(app.exec())
