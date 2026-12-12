@@ -179,6 +179,10 @@ ApplicationWindow {
         if (intellectusPage) { intellectusPage.reset(); if (intellectusPage.visible) Qt.callLater(function(){intellectusPage.refresh()}) }
         if (commandPalette && commandPalette.visible) commandPalette.close()
         if (agentsPage) agentsPage.filterText = ""
+        if (chatHistoryPanel) {
+            chatHistoryPanel.finishChatRename(false)
+            chatHistoryPanel.resetSearch()
+        }
         if (cognitioDock && cognitioDock.visible) cognitioDock.close()
         if (opusDock && opusDock.visible) opusDock.close()
         if (orchestraDock && orchestraDock.visible) orchestraDock.close()
@@ -1626,6 +1630,15 @@ ApplicationWindow {
         onActivated: window.openGenius("")
     }
     Shortcut {
+        sequence: "Ctrl+H"
+        enabled: !window.navigationModal && !commandPalette.visible && !chatHistoryPanel.renameSessionId
+        onActivated: {
+            window.focusWorkspace = false
+            window.chatHistoryVisible = true
+            chatHistoryPanel.focusSearch()
+        }
+    }
+    Shortcut {
         sequence: "Ctrl+Shift+K"
         enabled: !window.navigationModal && !commandPalette.visible
         onActivated: window.openSynapse(0,false)
@@ -1782,9 +1795,9 @@ ApplicationWindow {
                 Repeater {
                     id: topNavigationItems
                     model: [
-                        { key: "overview", label: "Обзор", labelEn: "Overview", glyph: "\uE80F", shortcut: "Ctrl+1" },
-                        { key: "monitoring", label: "Мониторинг", labelEn: "Monitoring", glyph: "\uE9D9", shortcut: "Ctrl+7" },
-                        { key: "settings", label: "Настройки", labelEn: "Settings", glyph: "\uE713", shortcut: "Ctrl+8" }
+                        { key: "overview", label: "Обзор", labelEn: "Overview", glyph: "\uE80F", fallback: "⌂", shortcut: "Ctrl+1" },
+                        { key: "monitoring", label: "Мониторинг", labelEn: "Monitoring", glyph: "\uE9D9", fallback: "▥", shortcut: "Ctrl+7" },
+                        { key: "settings", label: "Настройки", labelEn: "Settings", glyph: "\uE713", fallback: "⚙", shortcut: "Ctrl+8" }
                     ]
                     delegate: Button {
                         id: topNavigationButton
@@ -1803,10 +1816,12 @@ ApplicationWindow {
                             radius: themeTokens.radiusControl
                             color: navActive ? themeTokens.navActive
                                 : parent.hovered ? themeTokens.surface2 : "transparent"
-                            border.color: navActive ? themeTokens.lineStrong : "transparent"
+                            border.color: parent.visualFocus ? themeTokens.primaryInk
+                                : navActive ? themeTokens.lineStrong : "transparent"
+                            border.width: parent.visualFocus ? 2 : 1
                         }
                         contentItem: Text {
-                            text: modelData.glyph
+                            text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? modelData.glyph : modelData.fallback
                             color: navActive ? themeTokens.navGlow : themeTokens.railInk2
                             font.family: bridge.iconFontFamily
                             font.pixelSize: Math.round(21 * window.textScale)
@@ -2039,7 +2054,6 @@ ApplicationWindow {
                     Accessible.name: window.tr("Открыть плавающий чат", "Open floating chat")
                     ToolTip.visible: hovered
                     ToolTip.text: window.tr("Чат и задачи · Ctrl+Shift+C", "Chat and tasks · Ctrl+Shift+C")
-                    text: "\uE8BD"
                     onClicked: window.toggleChatWindow()
                     Layout.preferredWidth: 30
                     Layout.preferredHeight: 26
@@ -2048,14 +2062,11 @@ ApplicationWindow {
                         color: window.chatWindowOpen ? themeTokens.primaryTint : themeTokens.surface
                         border.color: window.chatWindowOpen ? themeTokens.lineStrong : themeTokens.controlLine
                     }
-                    contentItem: Text {
-                        text: parent.text
-                        // A glyph is text: it is read, so it takes the ink token.
-                        color: themeTokens.aquaInk
-                        font.family: "Segoe MDL2 Assets"
-                        font.pixelSize: Math.round(13 * window.textScale)
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    padding: 1
+                    contentItem: SmartIcon {
+                        kind: "chat"
+                        accent: themeTokens.aquaInk
+                        ring: "transparent"
                     }
                 }
                 Button {
@@ -2157,6 +2168,7 @@ ApplicationWindow {
                 activePage: window.activePage
                 collapsed: !window.effectiveHistoryVisible
                 editorContents: filesPage.editorField.text
+                onChatOpened: window.navigateTo("forge")
                 onChooseProjectRequested: projectFolderDialog.open()
                 onNewChatRequested: {
                     if (bridge.running || bridge.attachments.length || bridge.synapseDraftPending || bridge.floatingDraftPending) return
@@ -2904,6 +2916,8 @@ ApplicationWindow {
                     { key: "Ctrl+7", action: "Мониторинг", actionEn: "Monitoring" },
                     { key: "Ctrl+8", action: "Настройки", actionEn: "Settings" },
                     { key: "Ctrl+K", action: "Поиск и команды", actionEn: "Search and commands" },
+                    { key: "Ctrl+H", action: "Поиск по названиям чатов", actionEn: "Search chat titles" },
+                    { key: "↑ ↓ / Enter / F2 / Esc", action: "В истории: выбрать / открыть / переименовать / очистить поиск", actionEn: "History: select / open / rename / clear search" },
                     { key: "Ctrl+Shift+I", action: "INTELLECTUS · единое пространство", actionEn: "INTELLECTUS · unified workspace" },
                     { key: "Ctrl+Shift+U", action: "UNIVERSALIS · живой холст", actionEn: "UNIVERSALIS · living canvas" },
                     { key: "Ctrl+Shift+R", action: "ORCHESTRA · исполнение", actionEn: "ORCHESTRA · execution" },

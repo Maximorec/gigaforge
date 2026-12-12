@@ -137,7 +137,19 @@ Popup {
                     Button { text:root.tr("Текущий открытый файл","Current open file"); Layout.fillWidth:true; enabled:!!bridge.openPath; onClicked:pathField.text=bridge.openPath }
                     Button { text:root.tr("Сохранить текстовую версию","Capture text baseline"); Layout.fillWidth:true; enabled:!bridge.running&&!!pathField.text.trim(); onClicked:{const r=bridge.orchestraCapture(pathField.text.trim());root.result(r);if(r.ok){root.selectedBase=r.id;root.difference=({})}} }
                     ListView { Layout.fillWidth:true; Layout.fillHeight:true; clip:true; model:root.dataModel.baselines; ScrollBar.vertical:ScrollBar {}
-                        delegate: ItemDelegate { required property var modelData; width:ListView.view.width; highlighted:root.selectedBase===modelData.id; onClicked:{root.selectedBase=modelData.id;root.difference=({})}; contentItem:Column { Label { width:parent.width; text:modelData.path; textFormat:Text.PlainText; elide:Text.ElideRight; color:theme.ink } Label { text:modelData.created; color:theme.ink2; font.pixelSize:10 } } }
+                        delegate: ItemDelegate {
+                            required property var modelData
+                            width: ListView.view.width
+                            highlighted: root.selectedBase === modelData.id
+                            onClicked: {
+                                root.selectedBase = modelData.id
+                                root.difference = ({})
+                            }
+                            contentItem: Column {
+                                Label { width: parent.width; text: modelData.path; textFormat: Text.PlainText; elide: Text.ElideRight; color: theme.ink }
+                                Label { text: modelData.created; color: theme.ink2; font.pixelSize: 10 }
+                            }
+                        }
                     }
                 }
                 ColumnLayout { Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumWidth:0
@@ -157,6 +169,28 @@ Popup {
         }
         Label { Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:theme.ink2; text:root.feedback || root.tr("Ctrl+Shift+R · Без автоматического запуска и изменения статуса OPUS","Ctrl+Shift+R · No auto-run or OPUS status changes") }
     }
-    Dialog { id:confirmLaunch; title:root.tr("Запустить выбранную миссию?","Run selected mission?"); modal:true; standardButtons:Dialog.Ok|Dialog.Cancel; anchors.centerIn:parent; contentItem:Label { width:360; wrapMode:Text.Wrap; text:root.tr("Harness получит сохранённую инструкцию OPUS и сможет использовать инструменты согласно текущим разрешениям.","Harness receives the saved OPUS instruction and may use tools under current permissions.")+"\n\n"+root.tr("Модель: ","Model: ")+bridge.modelName+"\n"+root.tr("Разрешения: ","Approval: ")+bridge.approvalMode }; onAccepted:{const r=host.launchOrchestra(root.selectedTask,root.dataModel.revision);if(!r.ok){root.feedback=r.error;root.reload()}} }
+    Dialog {
+        id: confirmLaunch
+        title: root.tr("Запустить выбранную миссию?", "Run selected mission?")
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        anchors.centerIn: parent
+        width: 360 + leftPadding + rightPadding
+        contentItem: Label {
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: root.tr("Harness получит сохранённую инструкцию OPUS и сможет использовать инструменты согласно текущим разрешениям.",
+                          "Harness receives the saved OPUS instruction and may use tools under current permissions.")
+                + "\n\n" + root.tr("Модель: ", "Model: ") + bridge.modelName
+                + "\n" + root.tr("Разрешения: ", "Approval: ") + bridge.approvalMode
+        }
+        onAccepted: {
+            const r = host.launchOrchestra(root.selectedTask, root.dataModel.revision)
+            if (!r.ok) {
+                root.feedback = r.error
+                root.reload()
+            }
+        }
+    }
     Dialog { id:removeDialog; property string kind:""; property string ident:""; title:root.tr("Удалить локальную запись?","Remove local record?"); modal:true; standardButtons:Dialog.Ok|Dialog.Cancel; anchors.centerIn:parent; onAccepted:root.result(bridge.orchestraRemove(kind,ident)) }
 }

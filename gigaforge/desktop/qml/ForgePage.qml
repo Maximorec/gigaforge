@@ -16,6 +16,11 @@ Item {
     readonly property int arrivalRevision: bridge.tempoReportRevision
     readonly property int taskRevision: bridge.tempoTaskRevision
     readonly property string sessionIdentity: bridge.projectPath + "|" + bridge.activeSessionId
+    readonly property string chatTitle: {
+        if (bridge.mode !== "chat" || !bridge.activeSessionId) return ""
+        const row = bridge.chatSessions.find(chat => chat.id === bridge.activeSessionId)
+        return row ? row.title : ""
+    }
     property bool tempoReady: false
     property bool resultArrivalPending: false
     property real arrivalAccent: 0
@@ -213,9 +218,11 @@ Item {
                         }
                     }
                     Text {
+                        objectName: "conversationTitle"
+                        textFormat: Text.PlainText
                         text: bridge.running ? root.host.displayStatusText
                             : bridge.mode === "chat"
-                                ? root.host.tr("История проекта и новый диалог", "Project history and new conversations")
+                                ? root.chatTitle || root.host.tr("История проекта и новый диалог", "Project history and new conversations")
                                 : bridge.mode === "agent"
                                     ? root.host.tr("Один проверяемый цикл разработки", "One verifiable development cycle")
                                     : root.host.tr("Цикл продолжается до подтверждённого результата", "The loop continues to a verified outcome")
@@ -1023,8 +1030,12 @@ Item {
                     objectName: "forgeAgentNetwork"
                     host: root.host
                     showConfiguredAgentsWhenIdle: bridge.mode === "chat"
+                    // In a short or focused conversation, give the transcript
+                    // the full pane instead of squeezing in an idle diagram.
                     visible: root.width >= root.networkPanelMinimumWorkspaceWidth
-                        && (bridge.mode === "chat" || bridge.agentNetworkPanelVisible)
+                        && (bridge.mode === "chat"
+                            ? bridge.running || (!root.host.focusWorkspace && taskWorkspaceBody.height >= 320 * root.host.densityScale)
+                            : bridge.agentNetworkPanelVisible)
                     SplitView.preferredWidth: visible
                         ? Math.min(bridge.agentNetworkPanelWidth,
                             Math.max(bridge.mode === "chat" ? 260 : 340,

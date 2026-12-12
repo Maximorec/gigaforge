@@ -153,6 +153,9 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
             engine.addImportPath(str(native_path))
         else:
             log.warning("Native Jubilee import path does not exist: %s", native_path)
+    # A context property is a borrowed reference. Keep the bridge alive until
+    # the engine has destroyed its QML tree, including bindings run on close.
+    bridge.setParent(engine)
     engine.rootContext().setContextProperty("bridge", bridge)
 
     def report_qml_warnings(warnings: Any) -> None:

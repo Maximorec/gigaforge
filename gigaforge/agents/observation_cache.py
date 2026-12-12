@@ -11,23 +11,85 @@ import asyncio
 import hashlib
 import json
 import os
+import stat
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
+
+from gigaforge.cognitive_body import CACHEABLE_TOOLS, READ_ONLY_TOOLS
 
 __all__ = ["ObservationCache", "CACHEABLE_TOOLS", "READ_ONLY_TOOLS"]
-from gigaforge.cognitive_body import CACHEABLE_TOOLS, READ_ONLY_TOOLS
+
+_BLOCK_BYTES = 64 * 1024
+_IN_OBSERVATION = ContextVar("gigaforge_in_observation", default=False)
+
+
+def _identity(info: os.stat_result) -> tuple[int, ...]:
+    """Transient change detector only; a cache hit still requires the content digest."""
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _is_link(info: os.stat_result) -> bool:
+    # Includes Windows directory junctions and other reparse points.
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _file_digest(path: Path, info: os.stat_result) -> bytes | None:
+    """Hash exactly the admitted bytes without allocating the whole scan budget."""
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0))
+    fd = os.open(path, flags)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or _identity(before) != _identity(info):
+            return None
+        digest = hashlib.sha256()
+        remaining = before.st_size
+        while remaining:
+            chunk = os.read(fd, min(_BLOCK_BYTES, remaining))
+            if not chunk:
+                return None
+            digest.update(chunk)
+            remaining -= len(chunk)
+            del chunk  # Release before os.read allocates the next block.
+        if os.read(fd, 1):  # Growth or a stream with an inaccurate reported size.
+            return None
+        # Reject a changed file or a replaced path, including a late symlink.
+        latest = path.lstat()
+        if (_is_link(latest) or _identity(latest) != _identity(before)
+                or _identity(os.fstat(fd)) != _identity(before)):
+            return None
+        return digest.digest()
+    finally:
+        os.close(fd)
 
 
 @dataclass
 class ObservationCache:
+    """One episode, with async coordination on its event loop.
+
+    Supplying root=None retains the legacy key-only mode: no filesystem
+    invalidation is possible. With a root, fresh content hashes and metadata
+    checks catch ordinary edits; this is not an atomic filesystem snapshot or
+    a sandbox against hostile concurrent writers.
+    """
+
     root: Path | str | None = None
     max_entries: int = 64
     max_files: int = 2000
     max_scan_bytes: int = 32 * 1024 * 1024
     max_observation_chars: int = 100_000
+    max_scan_entries: int = field(default=8192, kw_only=True)
     _entries: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
     _pending: dict[str, str | None] = field(default_factory=dict, init=False)
+    _flights: dict[tuple[asyncio.AbstractEventLoop, str], asyncio.Event] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _epoch: int = field(default=0, init=False, repr=False)
     hits: int = 0
     misses: int = 0
     bypasses: int = 0
@@ -39,49 +101,68 @@ class ObservationCache:
             root = Path(self.root).resolve()
             if not root.is_dir():
                 return None
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             return None
-        digest = hashlib.sha256()
+        digest = hashlib.sha256(os.fsencode(root) + b"\0")
         total = count = 0
 
-        def add(path: Path) -> bool:
+        def add(path: Path, info: os.stat_result) -> bool:
             nonlocal total, count
-            if path.is_symlink() or not path.is_file():
+            if _is_link(info) or not stat.S_ISREG(info.st_mode):
                 return False
-            size = path.stat().st_size
-            if count >= self.max_files or total + size > self.max_scan_bytes:
+            if count >= self.max_files or total + info.st_size > self.max_scan_bytes:
                 return False
-            # Bound actual reads too, even if a concurrent writer grows the file.
-            with path.open("rb") as stream:
-                body = stream.read(self.max_scan_bytes - total + 1)
-            if len(body) != size or total + len(body) > self.max_scan_bytes:
+            body = _file_digest(path, info)
+            if body is None:
                 return False
-            digest.update(os.fsencode(str(path.relative_to(root))))
-            digest.update(b"\0" + hashlib.sha256(body).digest())
+            digest.update(b"F" + os.fsencode(path.relative_to(root)) + b"\0" + body)
             count += 1
-            total += len(body)
+            total += info.st_size
             return True
-
-        def walk_error(exc: OSError) -> None:
-            raise exc
 
         try:
             if tool in {"read_file", "read_structure"} and isinstance(action_input, str):
                 rel = action_input.strip()
                 if tool == "read_structure":
                     rel = rel.strip("\"'`")
-                path = (root / rel).resolve()
-                if root not in path.parents or not add(path):
+                relative = Path(rel)
+                if relative.anchor or not relative.parts or ".." in relative.parts:
+                    return None
+                path = root
+                for part in relative.parts[:-1]:
+                    path /= part
+                    if _is_link(path.lstat()):
+                        return None
+                path /= relative.name
+                if root not in path.resolve().parents or not add(path, path.lstat()):
                     return None
             else:
-                for current, dirs, files in os.walk(root, onerror=walk_error):
-                    dirs[:] = sorted(dirs)
-                    # Do not silently ignore paths that a search might follow.
-                    if any((Path(current) / d).is_symlink() for d in dirs):
+                # os.walk materializes an entire directory before we can cap it.
+                # Count folders too: even an empty directory changes grep scope.
+                remaining = self.max_scan_entries
+                todo = [root]
+                while todo:
+                    current = todo.pop()
+                    before = current.lstat()
+                    if _is_link(before) or not stat.S_ISDIR(before.st_mode):
                         return None
-                    for name in sorted(files):
-                        if not add(Path(current) / name):
+                    names = []
+                    with os.scandir(current) as entries:
+                        for entry in entries:
+                            if remaining <= 0:
+                                return None
+                            remaining -= 1
+                            names.append(entry.name)
+                    for name in sorted(names):
+                        path = current / name
+                        info = path.lstat()
+                        if stat.S_ISDIR(info.st_mode) and not _is_link(info):
+                            digest.update(b"D" + os.fsencode(path.relative_to(root)) + b"\0")
+                            todo.append(path)
+                        elif not add(path, info):
                             return None
+                    if _identity(current.lstat()) != _identity(before):
+                        return None
         except (OSError, ValueError, RuntimeError):
             return None
         return digest.hexdigest()
@@ -118,25 +199,61 @@ class ObservationCache:
 
     async def observe(self, tool: str, action_input: Any,
                       execute: Callable[[], Awaitable[str]]) -> tuple[str, bool]:
-        """Lookup and execute with a local before/after ticket (safe across awaits)."""
+        """Coalesce duplicate reads, never a failure or an unchecked observation.
+
+        The first caller owns the work; an event signals completion only. Each
+        follower takes a fresh stamp before consulting the ordinary LRU. A
+        cancelled follower cannot cancel the owner, and an owner's failure
+        leaves followers free to execute their own calls.
+        """
         if tool not in CACHEABLE_TOOLS:
             return await execute(), False
         key = self._key(tool, action_input)
-        before = await asyncio.to_thread(self._workspace_stamp, tool, action_input)
-        hit = self._lookup(key, before)
-        if hit is not None:
-            return hit, True
-        raw = await execute()
-        if before is not None:
-            after = await asyncio.to_thread(self._workspace_stamp, tool, action_input)
-            self._store(key, before, after, raw)
-        return raw, False
+        if self.max_entries <= 0:
+            self._lookup(key, None)
+            return await execute(), False
+
+        epoch = self._epoch
+        ticket = (asyncio.get_running_loop(), key)
+        owner = None
+        # A tool may itself request an observation. Never wait on its caller.
+        if not _IN_OBSERVATION.get():
+            active = self._flights.get(ticket)
+            if active is not None:
+                await active.wait()
+            elif len(self._flights) < self.max_entries:
+                owner = self._flights[ticket] = asyncio.Event()
+        token = _IN_OBSERVATION.set(True)
+        try:
+            before = await asyncio.to_thread(self._workspace_stamp, tool, action_input)
+            if epoch != self._epoch:
+                # A pre-clear lookup must not evict a newer generation's entry.
+                return await execute(), False
+            hit = self._lookup(key, before)
+            if hit is not None:
+                return hit, True
+            if before is None and owner is not None:
+                owner.set()  # No stable stamp: independent calls need not wait.
+            raw = await execute()
+            if before is not None and epoch == self._epoch:
+                after = await asyncio.to_thread(self._workspace_stamp, tool, action_input)
+                if epoch == self._epoch:
+                    self._store(key, before, after, raw)
+            return raw, False
+        finally:
+            _IN_OBSERVATION.reset(token)
+            if owner is not None:
+                if epoch == self._epoch:
+                    self._flights.pop(ticket, None)
+                owner.set()
 
     def get(self, tool: str, action_input: Any) -> str | None:
         """Compatibility API for synchronous callers; use observe in agents."""
         if tool not in CACHEABLE_TOOLS:
             return None
         key = self._key(tool, action_input)
+        if self.max_entries <= 0:
+            return self._lookup(key, None)
         stamp = self._workspace_stamp(tool, action_input)
         value = self._lookup(key, stamp)
         if value is None:
@@ -146,13 +263,17 @@ class ObservationCache:
         return value
 
     def put(self, tool: str, action_input: Any, observation: str) -> None:
-        if tool not in CACHEABLE_TOOLS:
+        if tool not in CACHEABLE_TOOLS or self.max_entries <= 0:
             return
         key = self._key(tool, action_input)
         stamp = self._workspace_stamp(tool, action_input)
         self._store(key, self._pending.pop(key, stamp), stamp, observation)
 
     def clear(self) -> None:
+        self._epoch += 1
+        for event in self._flights.values():
+            event.set()
+        self._flights.clear()
         self._entries.clear()
         self._pending.clear()
 
