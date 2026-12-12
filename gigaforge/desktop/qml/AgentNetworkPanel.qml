@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import "AgentEvidence.js" as Evidence
@@ -16,9 +17,11 @@ Item {
     property bool showConfiguredAgentsWhenIdle: false
 
     readonly property real densityScale: host ? host.densityScale : 1.0
-    readonly property var evidence: Evidence.snapshot(bridge.events, bridge.agents, bridge.running)
+    readonly property var evidence: Window.window && Window.window.agentEvidenceStore
+        ? Window.window.agentEvidenceStore.current : Evidence.snapshot(bridge.events, bridge.agents, bridge.running)
     readonly property var participants: evidence.participants
     readonly property int boundary: evidence.boundary
+    property int previousBoundary: -1
     readonly property bool showingConfiguredAgents: showConfiguredAgentsWhenIdle
         && !bridge.running && participants.length === 0 && !evidence.demo
         && evidence.dispatched === null && evidence.configured.length > 0
@@ -63,8 +66,11 @@ Item {
     }
 
     onBoundaryChanged: {
-        // With a full event window the same command moves back by one per event.
-        if (bridge.running && root.evidence.events.length && root.selectedAgent)
+        // Preserve the filter on rolling-window eviction, not on a new command
+        // that already contains activity from the same role in this update.
+        const evicted = boundary < previousBoundary && bridge.running && evidence.events.length > 0
+        previousBoundary = boundary
+        if (evicted)
             return
         graphPage = 0
         selectedAgentId = ""
@@ -388,9 +394,9 @@ Item {
                         function onActiveViewChanged() { networkLinks.requestPaint() }
                     }
                     Connections {
-                        target: bridge
-                        function onEventsChanged() { networkLinks.requestPaint() }
-                        function onStateChanged() { networkLinks.requestPaint() }
+                        target: tokens
+                        function onThemeNameChanged() { networkLinks.requestPaint() }
+                        function onLightChanged() { networkLinks.requestPaint() }
                     }
                 }
 
@@ -441,10 +447,12 @@ Item {
                 }
 
                 Repeater {
-                    model: root.graphParticipants
+                    // A count model keeps the focused button alive on every trace update.
+                    model: root.graphParticipants.length
                     delegate: Button {
-                        required property var modelData
                         required property int index
+                        readonly property var modelData: root.graphParticipants[index]
+                            || ({id: "", name: "", state: "unknown", trace: []})
                         readonly property color agentAccent: Evidence.ink(modelData.state, tokens)
                         readonly property string stateLabel: Evidence.label(modelData.state, bridge.language)
                         readonly property point point: root.pointFor(

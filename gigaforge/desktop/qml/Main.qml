@@ -64,7 +64,8 @@ ApplicationWindow {
     readonly property bool navigationAllowed: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         && !approvalDialog.visible && !agentProfileDialog.visible && !fileDiffDialog.visible
         && !newFileDialog.visible && !modelPickerPopup.visible && !projectFolderDialog.visible
-        && !attachmentFileDialog.visible && !commandPalette.visible && !chatHistoryPanel.renameSessionId
+        && !attachmentFileDialog.visible && !commandPalette.visible && !providerDialog.visible
+        && !chatHistoryPanel.renameSessionId
     readonly property bool chatShortcutAllowed: navigationAllowed && !terminalWindowOpen && !chatWindowOpen
     property Item historyReturnFocus: null
     property bool temporaryHistory: false
@@ -520,6 +521,11 @@ ApplicationWindow {
             return raw
         const labels = {
             "Готово к работе": "Ready",
+            "Провайдер выбран для сеанса · без проверки API": "Provider selected for this session · API not checked",
+            "Новый чат · предыдущая история не передана": "New chat · previous history not shared",
+            "Не удалось применить настройки GigaChat": "Could not apply GigaChat settings",
+            "GigaChat настроен для сеанса, но настройки не сохранены": "GigaChat configured for this session but not saved",
+            "Настройки сохранены, проверка API не прошла": "Settings saved, API check failed",
             "Новый разговор": "New conversation",
             "Подключаю агентов…": "Starting agents…",
             "Цикл завершён": "Run completed",
@@ -892,7 +898,7 @@ ApplicationWindow {
                 return window.cleanUserPrompt(event.text)
         }
         if (bridge.mode === "chat")
-            return window.tr("Начните диалог с GigaChat", "Start a conversation with GigaChat")
+            return window.tr("Начните диалог", "Start a conversation") + " · " + bridge.providerLabel
         const lastGoal = String(bridge.lastGoal || "")
         return !lastGoal || lastGoal === "Пока нет активных задач"
             ? window.tr("Пока нет активных задач", "No active tasks yet")
@@ -907,6 +913,7 @@ ApplicationWindow {
         : window.tr("Готово к новой задаче", "Ready for a new task")
     readonly property bool contextProgressVisible: bridge.mode !== "chat"
         && (bridge.running || bridge.lastSteps.length > 0)
+    readonly property QtObject agentEvidenceStore: AgentEvidenceStore { source: bridge }
     readonly property var contextActiveAgents: bridge.agents.filter(function(agent) {
         return agent.group === "subagent" || agent.stage === "runtime"
     }).slice(0, 6)
@@ -1051,7 +1058,7 @@ ApplicationWindow {
             ? "One cycle: plan, make changes, verify, and report."
             : bridge.mode === "goal"
                 ? "The cycle continues with verification until the goal is reached."
-                : "A GigaChat conversation with project history in one place.",
+                : "Chat and project history in one place.",
         files: "Edits and a shell — without leaving the window.",
         agents: "Catalog: " + window.agentCatalogStats.roles + " roles · "
             + window.agentCatalogStats.families + " families. Live specialists show their latest state.",
@@ -1067,7 +1074,7 @@ ApplicationWindow {
             ? "Один цикл: планирование, изменения, проверка и итоговый отчёт."
             : bridge.mode === "goal"
                 ? "Цикл продолжается с проверкой результата до достижения цели."
-                : "Диалог с GigaChat и история проекта в одном месте.",
+                : "Диалог и история проекта в одном месте.",
         files: "Правки в проекте и консоль — без выхода из окна.",
         agents: "Каталог: " + window.agentCatalogStats.roles + " ролей · семейств: "
             + window.agentCatalogStats.families + ". Показаны последние состояния специалистов.",
@@ -1247,7 +1254,7 @@ ApplicationWindow {
         let prompt = chatFloatingWindow.inputField.text.trim()
         if (!prompt && bridge.attachments.length)
             prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
-        if (!prompt || bridge.running)
+        if (!prompt || bridge.running || bridge.credentialBusy)
             return
         if (bridge.mode === "goal" && !bridge.goalRuntimeReady) {
             if (!bridge.goalRuntimeRunning)
@@ -1266,6 +1273,8 @@ ApplicationWindow {
             navigateTo("forge", true)
         } else if (command === "focusTask") {
             navigateTo("forge", true)
+        } else if (command === "providerSetup") {
+            openProviders()
         } else if (command === "theme") {
             cycleAppearanceTheme()
         } else if (command === "toggleChat") {
@@ -1283,7 +1292,7 @@ ApplicationWindow {
         let prompt = taskComposer.inputField.text.trim()
         if (!prompt && bridge.attachments.length)
             prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
-        if (!prompt || bridge.running)
+        if (!prompt || bridge.running || bridge.credentialBusy)
             return
         if (bridge.mode === "goal" && !bridge.goalRuntimeReady) {
             if (!bridge.goalRuntimeRunning)
@@ -1635,10 +1644,11 @@ ApplicationWindow {
                     id: modelSelectorButton
                     objectName: "modelSelectorButton"
                     Layout.preferredHeight: 28
-                    Layout.preferredWidth: Math.min(164, Math.max(108, modelNameLabel.implicitWidth + 28))
+                    Layout.preferredWidth: Math.min(178, Math.max(108, modelNameLabel.implicitWidth + 46))
                     Accessible.name: window.tr("Выбрать рабочую модель", "Choose the working model")
+                    Accessible.description: bridge.providerLabel + " · " + bridge.modelName
                     ToolTip.visible: hovered
-                    ToolTip.text: window.tr("Рабочая модель", "Working model")
+                    ToolTip.text: bridge.providerLabel + " · " + bridge.modelName
                     onClicked: modelPickerPopup.open()
                     background: Rectangle {
                         radius: themeTokens.radiusControl
@@ -2274,6 +2284,7 @@ ApplicationWindow {
                     SettingsPage {
                         id: settingsPage
                         host: window
+                        staged: chatHistoryPanel.staged
                         visualSettings: window.jubileeVisualSettings
                         onVisualSettingsEdited: function(values) {
                             window.setJubileeVisualSettings(values)
@@ -3016,6 +3027,22 @@ ApplicationWindow {
             }
         }
     }
+    function openProviders() {
+        if (modelPickerPopup.visible) modelPickerPopup.close()
+        if (navigationAllowed) providerDialog.open()
+    }
+
+    ProviderDialog {
+        id: providerDialog
+        host: window
+        tokens: themeTokens
+        staged: chatHistoryPanel.staged
+        onGigaSettingsRequested: {
+            window.navigateTo("settings", false)
+            Qt.callLater(settingsPage.focusCredentials)
+        }
+    }
+
     Popup {
         id: modelPickerPopup
         objectName: "modelPickerPopup"
@@ -3024,11 +3051,13 @@ ApplicationWindow {
             return Math.max(12, Math.min(window.width - width - 12, point.x))
         }
         y: modelSelectorButton.mapToItem(window.contentItem, 0, modelSelectorButton.height).y + 6
-        width: 276
-        height: Math.min(window.height - 70, Math.max(
-            184,
+        width: 348
+        focus: true
+        onOpened: providerLink.forceActiveFocus(Qt.PopupFocusReason)
+        height: bridge.activeProvider !== "giga" ? 154 : Math.min(window.height - 70, Math.max(
+            214,
             (window.modelPickerExpanded ? bridge.modelChoices.length : window.modelPickerPrimaryChoices.length)
-                * 38 + 150
+                * 38 + 202
         ))
         padding: 10
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -3043,7 +3072,8 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 6
             Text {
-                text: window.tr("РАБОЧАЯ МОДЕЛЬ", "WORKING MODEL")
+                text: bridge.providerLabel + "   ·   " + window.tr("РАБОЧАЯ МОДЕЛЬ", "WORKING MODEL")
+                textFormat: Text.PlainText
                 color: themeTokens.ink3
                 font.family: themeTokens.mono
                 font.pixelSize: Math.round(8.5 * window.textScale)
@@ -3060,6 +3090,10 @@ ApplicationWindow {
             Text {
                 objectName: "modelCatalogStatus"
                 text: {
+                    if (bridge.offlinePreview)
+                        return window.tr("Автономный просмотр · без запросов к API", "Offline preview · no API requests")
+                    if (bridge.activeProvider !== "giga")
+                        return window.tr("ID указан вручную · доступность не проверялась", "Manual ID · availability not verified")
                     if (bridge.modelCatalogBusy)
                         return window.tr("Загрузка моделей из API…", "Loading models from API…")
                     let status = bridge.modelCatalogSource === "live"
@@ -3070,7 +3104,7 @@ ApplicationWindow {
                                 + window.tr(" моделей", " models")
                             : window.tr("Модели из настроек", "Configured models")
                     if (bridge.modelCatalogError)
-                        status += " · " + bridge.modelCatalogError
+                        status += window.tr(" · Не удалось обновить каталог", " · Could not refresh catalog")
                     return status
                 }
                 color: bridge.modelCatalogError ? themeTokens.warn : themeTokens.ink3
@@ -3083,11 +3117,13 @@ ApplicationWindow {
                 elide: Text.ElideRight
             }
             ScrollView {
+                id: modelChoicesView
+                visible: bridge.activeProvider === "giga"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 ColumnLayout {
-                    width: parent.availableWidth
+                    width: modelChoicesView.availableWidth
                     spacing: 3
                     Repeater {
                         model: window.modelPickerChoices
@@ -3156,7 +3192,30 @@ ApplicationWindow {
                 }
             }
             Button {
+                id: providerLink
+                objectName: "modelProviderSettings"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 36
+                text: window.tr("Провайдер и модель", "Provider and model") + "   ›"
+                onClicked: window.openProviders()
+                background: Rectangle {
+                    radius: themeTokens.radiusControl
+                    color: parent.hovered ? themeTokens.primaryTint : themeTokens.surface2
+                    border.color: parent.visualFocus ? themeTokens.primaryInk : themeTokens.lineStrong
+                }
+                contentItem: Text {
+                    text: parent.text
+                    color: themeTokens.primaryInk
+                    font.family: themeTokens.text
+                    font.pixelSize: Math.round(11 * window.textScale)
+                    font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+            Button {
                 objectName: "refreshModelCatalogButton"
+                visible: bridge.activeProvider === "giga"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 text: bridge.credentialBusy
@@ -3164,7 +3223,7 @@ ApplicationWindow {
                     : bridge.modelCatalogBusy
                     ? window.tr("Обновление…", "Refreshing…")
                     : window.tr("Обновить список моделей", "Refresh model list")
-                enabled: !bridge.modelCatalogBusy && !bridge.credentialBusy
+                enabled: bridge.connected && !bridge.modelCatalogBusy && !bridge.credentialBusy
                 onClicked: bridge.refreshModels()
                 background: Rectangle {
                     radius: themeTokens.radiusControl

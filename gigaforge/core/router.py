@@ -407,7 +407,7 @@ class ModelRouter:
         first planning call.
         """
         self.last_fallback = None
-        models = self._s.models
+        models = self.routing_table()
 
         # A level the caller asked for overrides the phase's configured model.
         # L0 is not a model at all: it means "do not call one", and the caller
@@ -521,6 +521,11 @@ class ModelRouter:
 
     def routing_table(self) -> dict[str, str]:
         """Return a copy of the routing table (task_type -> model)."""
+        if getattr(self.config, "provider_scope", ""):
+            # Legacy, hard-reasoning and unknown phases must also stay on
+            # this provider's explicit model, not Settings' GigaChat table.
+            return dict.fromkeys(self._s.models.keys() | {"plan", "explain", "code", "hard_reasoning"},
+                                 self.config.default_model)
         return dict(self._s.models)
 
 

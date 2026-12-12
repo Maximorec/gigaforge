@@ -22,9 +22,12 @@ DAG is synchronous, every transport is async, and this is the only bridge.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import threading
-from dataclasses import dataclass, field
+from collections import ChainMap
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -48,8 +51,9 @@ from gigaforge.firewall.config import FirewallConfig
 from gigaforge.l0.config import L0Config
 from gigaforge.l0.indexer import Git, Indexer
 from gigaforge.l0.store import L0Store
-from gigaforge.providers.base import Provider
-from gigaforge.providers.registry import attach_giga_client, default_registry
+from gigaforge.providers.base import Provider, ProviderNotConfigured
+from gigaforge.providers.profiles import ProviderProfile, resolve_profile, validate_base_url
+from gigaforge.providers.registry import attach_giga_client, build_external_provider, default_registry
 from gigaforge.ui.store import UiStore
 
 log = logging.getLogger("gigaforge.runtime")
@@ -124,81 +128,85 @@ def metrics_sink(collector: Optional[MetricsCollector]) -> Callable[[Dict[str, A
     return sink
 
 
+def _configured_profile(settings: Settings, *, require_ready: bool = True) -> ProviderProfile:
+    """Resolve once per runtime. A workspace rebuild must not consult a new origin."""
+    bound = getattr(settings, "provider_profile", None)
+    if bound is not None:
+        # Validate even programmatically assembled snapshots before any IO.
+        profile = resolve_profile(
+            bound.transport or bound.provider, env={}, base_url=bound.base_url,
+            model=bound.model, api_key=bound.api_key, require_ready=require_ready,
+        )
+        if profile.provider != bound.provider or profile.protocol != bound.protocol:
+            raise ProviderNotConfigured("Inconsistent provider snapshot")
+    else:
+        source = ChainMap({
+            "GIGAFORGE_AUTH_KEY": settings.auth_key,
+            "GIGAFORGE_BASE_URL": settings.base_url,
+            "GIGAFORGE_MODEL_CODE": settings.default_model,
+        }, os.environ)
+        profile = resolve_profile(env=source, require_ready=require_ready)
+    if profile.protocol == "giga":
+        if profile.base_url != validate_base_url(settings.base_url) or profile.api_key != settings.auth_key:
+            raise ProviderNotConfigured("GigaChat settings changed; reapply credentials")
+        validate_base_url(getattr(settings, "auth_url", "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"))
+    return profile
+
+
+def _external_config(config: CoreConfig, profile: ProviderProfile) -> CoreConfig:
+    """No GigaChat fallbacks, flagship escalation or cached work from another origin."""
+    selected = profile.model
+    routes = {
+        phase: replace(route, model=selected, fallbacks=())
+        for phase, route in config.routes.items()
+    }
+    identity = f"{profile.provider}\0{profile.base_url}\0{selected}"
+    return replace(
+        config, routes=routes, default_model=selected, cheap_model=selected,
+        strong_model=selected, flagship_model="",
+        provider_scope=hashlib.sha256(identity.encode()).hexdigest(),
+    )
+
+
+def _giga_config(config: CoreConfig) -> CoreConfig:
+    if not config.provider_scope:
+        return config
+    native = CoreConfig.from_env()
+    return replace(
+        config, routes=native.routes, default_model=native.default_model,
+        cheap_model=native.cheap_model, strong_model=native.strong_model,
+        flagship_model=native.flagship_model, provider_scope="",
+    )
+
+
 def build_provider(
-    client: GigaClient,
+    client: GigaClient | None,
     settings: Optional[Settings] = None,
     *,
     max_context: Optional[int] = None,
 ) -> Provider:
-    """Return the provider the harness should talk to.
-
-    Three selections, all resolved from ``GIGAFORGE_PROVIDER``:
-
-    ``gigachat-sdk`` (aliases ``sdk``, ``gigachat_sdk``)
-        The **official** ``gigachat`` SDK transport
-        (:class:`~gigaforge.providers.gigachat_sdk_adapter.GigaChatSDKProvider`).
-        This is the transport §7.2 of the merge plan prescribes; it is opt-in
-        because the SDK is an optional dependency, and it falls back to the
-        legacy client with a logged warning when the package is absent.
-
-    ``giga`` / ``gigachat`` (default)
-        The legacy :class:`GigaChatProvider` over the in-repo ``GigaClient``.
-
-    ``openai``
-        The OpenAI-compatible adapter, taken from the registry.
-
-    For the built-in GigaChat paths the provider is constructed **from the client
-    passed here** and then registered as the ``"giga"`` instance.  That ordering
-    matters: the registry caches instances, so returning ``registry.default()``
-    after a credential change handed back a provider wrapping the *previous*
-    (now closed) client — every call then failed with "Cannot send a request, as
-    the client has been closed" right after a successful login.
-
-    An unusable selection falls back to GigaChat instead of taking the process
-    down: a typo in an env var must not make the harness unrunnable.
-    """
-    import os
-
+    """A fresh binding. Only GigaChat can fall back to another GigaChat transport."""
     from gigaforge.providers.gigachat import GigaChatProvider
 
-    attach_giga_client(client)
-    registry = default_registry()
-    selected = (os.environ.get("GIGAFORGE_PROVIDER") or "auto").strip().lower()
-
-    # ``auto`` is the default: use the official SDK when it is actually usable
-    # (installed + credential present), otherwise the in-repo client.  The old
-    # default was ``giga``, which meant the SDK transport — the one §7.2 of the
-    # merge plan prescribes — was dead code in every default deployment, and
-    # structured output silently fell back to json_repair.
-    if selected in {"", "auto"}:
-        provider = _build_sdk_provider(settings, max_context=max_context)
-        if provider is not None:
-            registry.register_instance("giga", provider)
-            return provider
-        selected = "giga"
-
-    if selected in {"gigachat-sdk", "gigachat_sdk", "sdk"}:
-        provider = _build_sdk_provider(settings, max_context=max_context)
-        if provider is not None:
-            registry.register_instance("giga", provider)
-            return provider
-        log.warning(
-            "GIGAFORGE_PROVIDER=%s requested but the official 'gigachat' SDK is "
-            "unavailable; using the legacy GigaClient transport",
-            selected,
+    s = settings or get_settings()
+    profile = _configured_profile(s, require_ready=False)
+    if profile.protocol != "giga":
+        return build_external_provider(
+            _configured_profile(s), max_context=max_context, timeout=float(s.timeout_total),
         )
-
-    if selected in {"", "giga", "gigachat", "gigachat-sdk", "gigachat_sdk", "sdk"}:
+    if client is None:
+        raise ProviderNotConfigured("Missing GigaChat transport")
+    attach_giga_client(client)
+    selected = profile.transport
+    provider = None
+    if selected in {"auto", "gigachat-sdk", "gigachat_sdk", "sdk"}:
+        provider = _build_sdk_provider(s, max_context=max_context)
+        if provider is None and selected != "auto":
+            log.warning("Official SDK unavailable; using the GigaChat client")
+    if provider is None:
         provider = GigaChatProvider(client, max_context=max_context)
-        registry.register_instance("giga", provider)
-        return provider
-    try:
-        return registry.default()
-    except Exception as exc:  # noqa: BLE001 - fall back to the built-in provider
-        log.warning("selected provider unavailable (%s); using GigaChat", exc)
-        provider = GigaChatProvider(client, max_context=max_context)
-        registry.register_instance("giga", provider)
-        return provider
+    default_registry().register_instance("giga", provider)
+    return provider
 
 
 def _build_sdk_provider(
@@ -233,7 +241,7 @@ def _build_sdk_provider(
             timeout=float(s.timeout_total),
         )
     except Exception as exc:  # noqa: BLE001 - a bad SDK config must not be fatal
-        log.warning("could not construct the official-SDK provider: %s", exc)
+        log.warning("could not construct the official-SDK provider (%s)", type(exc).__name__)
         return None
 
 
@@ -241,29 +249,27 @@ def build_client(
     settings: Optional[Settings] = None,
     *,
     metrics: Optional[MetricsCollector] = None,
-) -> tuple[SyncChatClient, GigaClient, TokenProvider, Provider]:
+) -> tuple[SyncChatClient, GigaClient | None, TokenProvider | None, Provider]:
     """Build the blocking client used by the DAG, plus the objects behind it.
 
     Returns ``(client, raw_client, token_provider, provider)`` so the runtime can
     close the transport and report which provider is live.
     """
     s = settings or get_settings()
-    config = client_config_from_settings(s)
-    token_provider = TokenProvider(config)
-    ratelimiter = RateLimiter(rpm=s.rpm, tpm=s.tpm)
-    raw = GigaClient(
-        token_provider,
-        ratelimiter,
-        metrics_sink=metrics_sink(metrics),
-        settings=s,
-    )
-    provider = build_provider(
-        raw,
-        s,
-        # 0 means "resolve per model from the measured table"; a positive
-        # value pins one window for every model.
-        max_context=config.max_context or None,
-    )
+    profile = _configured_profile(s)
+    s = replace(s, provider_profile=profile)
+    raw = None
+    token_provider = None
+    max_context = None
+    if profile.protocol == "giga":
+        config = client_config_from_settings(s)
+        token_provider = TokenProvider(config)
+        raw = GigaClient(
+            token_provider, RateLimiter(rpm=s.rpm, tpm=s.tpm),
+            metrics_sink=metrics_sink(metrics), settings=s,
+        )
+        max_context = config.max_context or None
+    provider = build_provider(raw, s, max_context=max_context)
     # The SDK transport has no retry layer of its own (the adapter builds the
     # SDK client with ``max_retries=0`` so the policy is not doubled), so the
     # single owner of retries is applied here, around whichever provider was
@@ -282,12 +288,13 @@ def _check_energy_provider(provider: Provider) -> None:
     from gigaforge.client.errors import BudgetExceeded
     from gigaforge.providers.gigachat import GigaChatProvider
     from gigaforge.providers.gigachat_sdk_adapter import GigaChatSDKProvider
+    from gigaforge.providers.anthropic import AnthropicProvider
     from gigaforge.providers.openai_compat import OpenAICompatProvider
     if type(provider) is GigaChatProvider:
         transport = provider._client
         if type(transport) is not GigaClient:
             raise BudgetExceeded("shared energy ledger requires a metered built-in transport")
-    elif type(provider) in (GigaChatSDKProvider, OpenAICompatProvider):
+    elif type(provider) in (GigaChatSDKProvider, OpenAICompatProvider, AnthropicProvider):
         transport = provider
     else:
         raise BudgetExceeded("shared energy ledger does not admit custom providers")
@@ -363,30 +370,24 @@ class Runtime:
             return self._active_goals > 0 or bool(self.pipeline.has_active_runs)
 
     @property
+    def provider_profile(self) -> ProviderProfile | None:
+        return getattr(self.settings, "provider_profile", None)
+
+    @property
     def provider_name(self) -> str:
-        """A short, human name for the live provider ("gigachat", "openai", ...)."""
+        """A runtime reports its own binding, never another window's environment."""
         if self.provider is None:
             return "none"
-        registered = ""
-        try:
-            from gigaforge.providers.registry import default_registry
-
-            registered = default_registry().default_name()
-        except Exception:  # noqa: BLE001 - naming must never raise
-            registered = ""
-        if registered:
-            return registered
-        raw = getattr(self.provider, "name", "") or type(self.provider).__name__
-        return str(raw).replace("Provider", "").lower().replace("gigachat", "gigachat")
+        if self.provider_profile is not None:
+            return self.provider_profile.provider
+        return str(getattr(self.provider, "name", "") or type(self.provider).__name__).lower()
 
     # -- work -------------------------------------------------------------
     def run(self, goal: str, **kwargs: Any) -> PipelineResult:
         """Run one task end to end.  Raises a clear error when offline."""
         if not self.can_run:
             raise RuntimeError(
-                "no model provider is configured: set GIGAFORGE_AUTH_KEY "
-                "(base64 client_id:client_secret) or GIGAFORGE_PROVIDER=openai with "
-                "GIGAFORGE_OPENAI_BASE_URL / GIGAFORGE_OPENAI_API_KEY"
+                "no model provider is configured: check the selected profile with gigaforge providers"
             )
         return self.pipeline.run(goal, **kwargs)
 
@@ -618,9 +619,61 @@ class Runtime:
         selected = (name or "").strip()
         if not selected:
             raise ValueError("empty model name")
-        self.update_core_config(self.core_config.with_model(selected))
+        profile = self.provider_profile
+        if profile and profile.protocol != "giga":
+            updated = resolve_profile(
+                profile.provider, env={}, model=selected,
+                api_key=profile.api_key, base_url=profile.base_url,
+            )
+            self.update_core_config(_external_config(self.core_config, updated))
+            self.settings = replace(self.settings, provider_profile=updated)
+        else:
+            self.update_core_config(self.core_config.with_model(selected))
         self._model = selected
         return selected
+
+    def configure_provider(
+        self, provider: str, *, base_url: str | None = None,
+        model: str | None = None, api_key: str | None = None,
+    ) -> ProviderProfile:
+        """Switch this idle window only. No probes, persistence or global key changes."""
+        if provider.strip().lower() in {"giga", "gigachat", "auto", "sdk", "gigachat-sdk", "gigachat_sdk"}:
+            if api_key or (base_url and base_url.rstrip("/") != self.settings.base_url.rstrip("/")):
+                raise ProviderNotConfigured("Use GigaChat credential settings to change OAuth or API URLs")
+            profile = resolve_profile(
+                provider, env={}, base_url=self.settings.base_url, model=self.settings.default_model,
+                api_key=self.settings.auth_key, require_ready=False,
+            )
+        else:
+            profile = resolve_profile(provider, base_url=base_url, model=model, api_key=api_key)
+        self._switch_provider(replace(self.settings, provider_profile=profile))
+        return profile
+
+    def _switch_provider(self, settings: Settings) -> None:
+        with self._goal_lock:
+            if self._closed or self.has_active_work:
+                raise RuntimeError("Cannot change providers while closing or running a task")
+            profile = _configured_profile(settings, require_ready=False)
+            config = (
+                _giga_config(self.core_config) if profile.protocol == "giga"
+                else _external_config(self.core_config, profile)
+            )
+            client = raw = token = provider = None
+            if profile.protocol != "giga" or profile.has_key:
+                client, raw, token, provider = build_client(settings, metrics=self.metrics)
+            try:
+                self.pipeline.reconfigure(config=config, client=client)
+            except Exception:
+                self._close_client(client)
+                raise
+            previous = self.client
+            self.client, self.raw_client = client, raw
+            self.token_provider, self.provider = token, provider
+            self.settings, self.core_config = settings, config
+            self._model = ""
+            self.catalog = None
+            if previous is not None and previous is not client:
+                self.pipeline.when_idle(lambda: self._close_client(previous))
 
     # ── credentials, edited from the window ──────────────────────────────
     def apply_credentials(
@@ -640,9 +693,7 @@ class Runtime:
         boundary persists the returned values to `.env`; the runtime stays
         independent of UI-specific file handling.
         """
-        import os
-
-        from gigaforge.config import get_settings, reset_settings_cache
+        from gigaforge.config import reset_settings_cache
         from gigaforge.core.models import apply_roles, fetch_models
         from gigaforge.env import looks_like_auth_key, normalise_auth_key
 
@@ -651,38 +702,28 @@ class Runtime:
             raise ValueError("an empty credential cannot be applied")
         shape_ok = looks_like_auth_key(key)
 
-        os.environ["GIGAFORGE_AUTH_KEY"] = key
-        updates: Dict[str, str] = {"GIGAFORGE_AUTH_KEY": key}
-        if base_url.strip():
-            os.environ["GIGAFORGE_BASE_URL"] = base_url.strip()
-            updates["GIGAFORGE_BASE_URL"] = base_url.strip()
-        if oauth_url.strip():
-            os.environ["GIGAFORGE_AUTH_URL"] = oauth_url.strip()
-            updates["GIGAFORGE_AUTH_URL"] = oauth_url.strip()
-        if scope.strip():
-            os.environ["GIGAFORGE_SCOPE"] = scope.strip()
-            updates["GIGAFORGE_SCOPE"] = scope.strip()
-        if verify_tls is not None:
-            if verify_tls:
-                os.environ.pop("GIGAFORGE_TLS_VERIFY_OFF", None)
-                updates["GIGAFORGE_TLS_VERIFY_OFF"] = "0"
-            else:
-                os.environ["GIGAFORGE_TLS_VERIFY_OFF"] = "1"
-                updates["GIGAFORGE_TLS_VERIFY_OFF"] = "1"
-
+        # Validate before changing process state. A previous external provider
+        # selection must never receive this GigaChat credential.
+        changes = {
+            "auth_key": key, "base_url": base_url.strip() or self.settings.base_url,
+            "auth_url": oauth_url.strip() or self.settings.auth_url,
+            "scope": scope.strip() or self.settings.scope,
+            "verify_tls": self.settings.verify_tls if verify_tls is None else verify_tls,
+        }
+        profile = resolve_profile(
+            "giga", env={}, base_url=changes["base_url"], api_key=key,
+            model=self.settings.default_model,
+        )
+        settings = replace(self.settings, provider_profile=profile, **changes)
+        self._switch_provider(settings)
+        client = self.client
+        updates = {
+            "GIGAFORGE_PROVIDER": "giga", "GIGAFORGE_AUTH_KEY": key,
+            "GIGAFORGE_BASE_URL": settings.base_url, "GIGAFORGE_AUTH_URL": settings.auth_url,
+            "GIGAFORGE_SCOPE": settings.scope, "GIGAFORGE_TLS_VERIFY_OFF": "0" if settings.verify_tls else "1",
+        }
+        os.environ.update(updates)
         reset_settings_cache()
-        settings = get_settings()
-        client, raw, token_provider, provider = build_client(settings, metrics=self.metrics)
-
-        previous = self.client
-        self.settings = settings
-        self.client = client
-        self.raw_client = raw
-        self.token_provider = token_provider
-        self.provider = provider
-        self.pipeline.reconfigure(client=client)
-        if previous is not None and previous is not client:
-            self.pipeline.when_idle(lambda: self._close_client(previous))
 
         models: list[str] = []
         warning = ""
@@ -697,7 +738,7 @@ class Runtime:
                 if catalog.available:
                     self.update_core_config(apply_roles(self.core_config, catalog.roles))
             except Exception as exc:  # noqa: BLE001 - the key may still be valid
-                warning = f"{type(exc).__name__}: {exc}"
+                warning = f"{type(exc).__name__}: model lookup failed"
 
         return {
             "ok": bool(models) or not warning,
@@ -735,7 +776,9 @@ class Runtime:
                 "cheap": self.core_config.cheap_model,
                 "strong": self.core_config.strong_model,
             },
-            "auth_configured": bool(self.settings.auth_key),
+            "auth_configured": (
+                self.provider_profile.has_key if self.provider_profile is not None else False
+            ),
             "models_live": list(getattr(self.catalog, "models", []) or []),
             "model_roles": (self.catalog.roles.to_dict()
                             if self.catalog is not None else {}),
@@ -870,6 +913,20 @@ def build_runtime(
     s = settings or get_settings()
     cfg = core_config or CoreConfig.from_env()
     notes: list[str] = []
+    profile = None
+    provider_ready = False
+    try:
+        profile = _configured_profile(s, require_ready=False)
+        s = replace(s, provider_profile=profile)
+        if profile.protocol != "giga" and profile.model:
+            cfg = _external_config(cfg, profile)
+        if profile.protocol != "giga" or profile.has_key or require_provider:
+            _configured_profile(s)
+            provider_ready = True
+    except ProviderNotConfigured as exc:
+        if require_provider:
+            raise RuntimeError(f"no model provider available: {exc}") from None
+        notes.append(f"provider unavailable: {exc}")
 
     if repo_root is not None:
         # ``CoreConfig`` is frozen: rebind rather than mutate, so a caller's config
@@ -877,8 +934,6 @@ def build_runtime(
         # re-anchored to the repository, otherwise ``--repo X`` would write X's
         # telemetry into whatever directory happened to be current.
         import dataclasses
-        import os as _os
-
         root_path = Path(repo_root).resolve()
         overrides: Dict[str, Any] = {"repo_root": str(root_path)}
         # Where the run's record lives.  Defaults to the repository, but a goal
@@ -886,9 +941,9 @@ def build_runtime(
         # deleted after publication, and telemetry written there is deleted with
         # it.
         sink_root = Path(telemetry_root).resolve() if telemetry_root else root_path
-        if isolate_storage or not _os.environ.get("GIGAFORGE_DB_PATH"):
+        if isolate_storage or not os.environ.get("GIGAFORGE_DB_PATH"):
             overrides["db_path"] = str(sink_root / ".gigaforge" / "core.sqlite3")
-        if isolate_storage or not _os.environ.get("GIGAFORGE_TRACE_DIR"):
+        if isolate_storage or not os.environ.get("GIGAFORGE_TRACE_DIR"):
             overrides["trace_path"] = str(sink_root / ".gigaforge" / "traces" / "core.jsonl")
         if isolate_storage:
             overrides["subagents"] = dataclasses.replace(
@@ -915,10 +970,9 @@ def build_runtime(
             notes.append(f"could not create the parent directory of {path}")
 
     l0_overrides: Dict[str, Any] = {"repo_root": str(root)}
-    import os as _os
 
     configured_l0 = "" if isolate_storage else (
-        _os.environ.get("GF_L0__DB_PATH") or _os.environ.get("GIGAFORGE_L0_DB") or ""
+        os.environ.get("GF_L0__DB_PATH") or os.environ.get("GIGAFORGE_L0_DB") or ""
     ).strip()
     if not configured_l0:
         # Keep the symbol index next to the repo it describes instead of next to
@@ -978,13 +1032,14 @@ def build_runtime(
     raw: Optional[GigaClient] = None
     token_provider: Optional[TokenProvider] = None
     provider: Optional[Provider] = None
-    if require_provider or s.auth_key or _provider_env_configured():
+    if provider_ready:
         try:
             client, raw, token_provider, provider = build_client(s, metrics=collector)
         except Exception as exc:  # noqa: BLE001
-            message = f"no model provider available: {type(exc).__name__}: {exc}"
+            detail = str(exc) if isinstance(exc, ProviderNotConfigured) else type(exc).__name__
+            message = f"no model provider available: {detail}"
             if require_provider:
-                raise RuntimeError(message) from exc
+                raise RuntimeError(message) from None
             notes.append(message)
 
     # ---- model catalog --------------------------------------------------
@@ -992,7 +1047,11 @@ def build_runtime(
     # catalogue is a bet that the provider never renames anything; the live run
     # that failed with {"status":404,"message":"No such model"} lost that bet.
     catalog = None
-    if client is not None and probe_models:
+    if client is not None and profile is not None and profile.protocol != "giga":
+        # Explicit model selection is authoritative. /models is optional for
+        # compatible gateways; do not contact it or read a GigaChat cache here.
+        notes.append("Using the selected provider model; no automatic catalogue lookup")
+    elif client is not None and probe_models:
         try:
             from gigaforge.core.models import (
                 apply_roles,
@@ -1007,17 +1066,17 @@ def build_runtime(
                     client,
                     path=Path(cfg.db_path).parent / "models.json",
                     configured_cheap=(
-                        _os.environ.get("GF_CORE__CHEAP_MODEL", "").strip()
+                        os.environ.get("GF_CORE__CHEAP_MODEL", "").strip()
                         or s.models.get("plan", "")
                         or cfg.cheap_model
                     ),
                     configured_strong=(
-                        _os.environ.get("GF_CORE__STRONG_MODEL", "").strip()
+                        os.environ.get("GF_CORE__STRONG_MODEL", "").strip()
                         or s.models.get("code", "")
                         or cfg.strong_model
                     ),
                     configured_default=(
-                        _os.environ.get("GF_CORE__DEFAULT_MODEL", "").strip()
+                        os.environ.get("GF_CORE__DEFAULT_MODEL", "").strip()
                         or s.models.get("explain", "")
                         or cfg.default_model
                     ),
@@ -1037,7 +1096,7 @@ def build_runtime(
                         "could not read the model catalogue; using configured names"
                     )
         except Exception as exc:  # noqa: BLE001 - never block a run on the probe
-            notes.append(f"model probe failed: {type(exc).__name__}: {exc}")
+            notes.append(f"model probe failed: {type(exc).__name__}")
             catalog = None
     elif client is not None:
         notes.append("model probe skipped (reusing the current model selection)")
@@ -1132,17 +1191,3 @@ def build_runtime(
         notes=notes,
         _owns_metrics=metrics is None,
     )
-
-
-def _provider_env_configured() -> bool:
-    """True when a non-GigaChat provider has enough env to be constructed."""
-    import os
-
-    name = (os.environ.get("GIGAFORGE_PROVIDER") or "").strip().lower()
-    if not name or name in {"giga", "gigachat"}:
-        return False
-    if name == "openai":
-        return bool(os.environ.get("GIGAFORGE_OPENAI_API_KEY")) and bool(
-            os.environ.get("GIGAFORGE_OPENAI_BASE_URL")
-        )
-    return True

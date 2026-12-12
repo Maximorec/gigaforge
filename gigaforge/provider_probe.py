@@ -1,4 +1,4 @@
-"""Small, credential-free HTTPS preflight for the GigaChat smoke command."""
+"""Credential-free preflight for the configured provider catalog."""
 from __future__ import annotations
 
 import ssl
@@ -23,13 +23,16 @@ class ProbeResult:
         return self.outcome == "reachable"
 
 
-def validate_endpoint(url: str) -> None:
+def validate_endpoint(url: str, *, allow_loopback_http: bool = False) -> None:
     """Reject URLs that could attach implicit auth or send secrets in a query."""
     if any(ord(char) < 33 or ord(char) == 127 for char in url) or "\\" in url:
         raise ValueError("use a plain HTTPS endpoint URL without credentials")
     parsed = urlsplit(url)
+    local = allow_loopback_http and parsed.scheme == "http" and parsed.hostname in {
+        "localhost", "127.0.0.1", "::1",
+    }
     if (
-        parsed.scheme != "https"
+        (parsed.scheme != "https" and not local)
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
@@ -63,18 +66,32 @@ def verified_context(bundle: str = "") -> ssl.SSLContext:
 
 
 def probe_provider(settings: Settings) -> tuple[ProbeResult, ...]:
-    """Probe configured origins directly; never follow redirects, authenticate or read bodies."""
+    """Preserve the two-stage GigaChat reachability test."""
     endpoints = (("OAuth", settings.auth_url), ("models", settings.base_url.rstrip("/") + "/models"))
+    return _probe(endpoints, bundle=settings.ca_cert)
+
+
+def probe_catalog(base_url: str, *, bundle: str = "") -> tuple[ProbeResult, ...]:
+    """Try a single unauthenticated HEAD on the configured model catalog."""
+    return _probe((("models", base_url.rstrip("/") + "/models"),), bundle=bundle,
+                  allow_loopback_http=True)
+
+
+def _probe(
+    endpoints: tuple[tuple[str, str], ...], *, bundle: str,
+    allow_loopback_http: bool = False,
+) -> tuple[ProbeResult, ...]:
+    """Probe directly; never follow redirects, authenticate or read bodies."""
     try:
         # Validate both URLs before creating a client or sending either request.
         for _, url in endpoints:
-            validate_endpoint(url)
+            validate_endpoint(url, allow_loopback_http=allow_loopback_http)
     except ValueError:
         return (ProbeResult("configuration", "invalid HTTPS endpoint"),)
     try:
         # Use the same explicit-bundle precedence as the runtime. Never disable
         # certificate verification, including when a dev override is configured.
-        context = verified_context(settings.ca_cert)
+        context = verified_context(bundle)
     except (OSError, ValueError):
         return (ProbeResult("configuration", "CA bundle could not be loaded"),)
     results = []

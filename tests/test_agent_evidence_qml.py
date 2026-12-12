@@ -43,7 +43,7 @@ def test_agent_evidence_in_desktop(tmp_path):
 
 
 def _launch():
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import QObject, Qt, QTimer
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import qmlEngine
     from PySide6.QtQuick import QQuickWindow
@@ -86,7 +86,24 @@ def _launch():
             bridge._accept_event({"kind": "step", "data": {"event": code, **data}})
             app.processEvents()
 
+        def burst(focused, count):
+            # Each bridge event notifies both eventsChanged and stateChanged.
+            target = item(focused)
+            assert target.hasActiveFocus()
+            revision = store.property("revision")
+            for _ in range(count):
+                bridge._accept_event({"kind": "tool", "data": {"name": "read_file"}})
+            app.processEvents()
+            assert store.property("revision") == revision + 1
+            assert target is item(focused) and target.hasActiveFocus()
+
         panel = item("forgeAgentNetwork")
+        store = window.findChild(QObject, "agentEvidenceStore")
+        assert store is not None
+        initial = store.property("revision")
+        bridge.stateChanged.emit()
+        app.processEvents()
+        assert store.property("revision") == initial
         assert panel.isVisible() and panel.property("showingConfiguredAgents")
         assert not item("agentNetworkCore").property("active")
         assert not panel.property("animateGraph")
@@ -102,6 +119,7 @@ def _launch():
         for i in range(1, 7):
             event("subagent.start", name=f"worker-{i}", spawn_index=i)
         assert item("orchestrationParticipants").property("count") == 7
+        assert item("orchestrationOutcomes").property("text") == "Outcomes: 1/7"
         assert item("agentNetworkNode_0").property("stateLabel") == "Error"
         assert not panel.property("animateGraph")  # Reduced motion, even while running.
         assert panel.property("pageCount") > 1
@@ -111,19 +129,37 @@ def _launch():
             press("agentNetworkNextPage")
         assert panel.property("graphPage") == 0
         press("agentNetworkNode_0")
+        burst("agentNetworkNode_0", 8)
         assert item("agentNetworkEvidence").property("text") == "subagent.finish [0] · 17 ms"
         press("agentNetworkShowTrace")
         assert item("agentNetworkFlow").property("count") == 2
         press("agentNetworkShowTrace")
-        assert item("agentNetworkFlow").property("count") == 9
+        assert item("agentNetworkFlow").property("count") == 17
         press("agentNetworkTab_graph")
 
         window.navigateTo("orchestrate", False)
         press("orchestrationParticipant_0")
+        burst("orchestrationParticipant_0", 1)
         assert item("orchestrationTraceName").property("text") == "reviewer"
         assert item("orchestrationEvents").property("count") == 2
+        press("orchestrationErrorsOnly")
+        assert item("orchestrationEvents").property("count") == 1
+        QTest.keyClick(window, Qt.Key_Escape)
+        assert item("orchestrationEvents").property("count") == 2
+        assert item("orchestrationTraceName").property("text") == "reviewer"
         press("orchestrationAllEvents")
-        assert item("orchestrationEvents").property("count") == 9
+        assert item("orchestrationEvents").property("count") == 18
+
+        # Coalescing must not carry a selection into the next same-named role.
+        press("orchestrationParticipant_0")
+        press("orchestrationErrorsOnly")
+        bridge._accept_event(command)
+        bridge._accept_event({"kind": "step", "data": {"event": "subagents.spawn", "count": 2}})
+        event("subagent.start", name="reviewer", spawn_index=0)
+        event("subagent.start", name="worker-1", spawn_index=1)
+        assert not panel.property("selectedAgentId")
+        assert item("orchestrationEvents").property("count") == 3
+        assert item("orchestrationOutcomes").property("text") == "Outcomes: 0/2"
         bridge._running = False
         bridge.stateChanged.emit()
         bridge.setLanguage("ru")

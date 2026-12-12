@@ -868,46 +868,83 @@ def stack() -> None:
     typer.echo("  live probe      python -m gigaforge.harness.live_probe")
 
 
+def _provider_exit(exc: Exception, stage: str) -> typer.Exit:
+    """Expose typed status, never an upstream body, URL or traceback."""
+    from gigaforge.client.errors import AuthError, GigaForgeError
+    from gigaforge.provider_probe import certificate_failure
+    from gigaforge.providers.base import ProviderNotConfigured
+
+    status = getattr(exc, "status", None)
+    status_text = f" (HTTP {status})" if type(status) is int and 100 <= status <= 599 else ""
+    if isinstance(exc, ProviderNotConfigured):
+        typer.echo("config error: check GIGAFORGE_PROVIDER, the model and required key environment variable.", err=True)
+        return typer.Exit(3)
+    if certificate_failure(exc):
+        typer.echo(f"{stage} error: certificate verification failed. Set GIGAFORGE_CA_CERT.", err=True)
+        return typer.Exit(1)
+    if isinstance(exc, AuthError) or status in (401, 403):
+        typer.echo(f"{stage} auth error{status_text}. Check the key and scope; use smoke --probe for TLS and GIGAFORGE_CA_CERT diagnostics.", err=True)
+        return typer.Exit(3)
+    if isinstance(exc, GigaForgeError):
+        typer.echo(f"{stage} upstream error{status_text}.", err=True)
+    else:
+        typer.echo(f"{stage} error. Check configuration and run smoke --probe.", err=True)
+    return typer.Exit(1)
+
+
+def _model_display(value: object, *, limit: int = 180) -> str:
+    """Strip terminal control characters from the fields we explicitly display."""
+    if not isinstance(value, str):
+        return ""
+    return "".join(char for char in value[:limit] if char.isprintable())
+
+
 @app.command()
 def models(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
-    """List available GigaChat models (live API call)."""
-    from gigaforge.client.errors import AuthError, UpstreamError
+    """Fetch the selected provider's model catalog (live API call)."""
     from gigaforge.runtime import build_runtime
 
     rt = None
     try:
-        rt = build_runtime(require_provider=True)
+        # Exactly one explicit list; startup must not probe first.
+        rt = build_runtime(require_provider=True, probe_models=False)
         ms = rt.client.list_models()
-    except UpstreamError as e:
-        typer.echo(f"upstream error: {e}", err=True)
-        raise typer.Exit(1) from e
-    except AuthError as e:
-        typer.echo(f"auth error: {e}", err=True)
-        raise typer.Exit(3) from e
-    except Exception as e:
-        typer.echo(f"error[{type(e).__name__}]: {e}", err=True)
-        raise typer.Exit(1) from e
+    except Exception as exc:
+        raise _provider_exit(exc, "models") from None
     finally:
         if rt is not None:
             rt.aclose()
 
     for m in ms:
-        typer.echo(f"{m.get('id')}\t{m.get('owned_by', 'GigaChat')}")
+        if not isinstance(m, dict):
+            continue
+        model_id = _model_display(m.get("id"))
+        if model_id:
+            typer.echo(f"{model_id}\t{_model_display(m.get('owned_by'), limit=80)}")
 
 
 @app.command()
 def smoke(
     verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
-    probe: Annotated[bool, typer.Option("--probe", help="Verify HTTPS reachability without a key or model call.")] = False,
+    probe: Annotated[bool, typer.Option("--probe", help="Check endpoint reachability without a key or model call.")] = False,
+    chat_only: Annotated[bool, typer.Option("--chat-only", help="Skip model listing for gateways that omit it; sends a short model call.")] = False,
 ) -> None:
-    """Live GigaChat smoke (OAuth + models + a short chat), or keyless HTTPS preflight."""
-    from gigaforge.client.errors import AuthError, GigaForgeError
+    """Test the selected provider using a fixed marker, or run a keyless preflight."""
     from gigaforge.config import get_settings
-    from gigaforge.provider_probe import certificate_failure, probe_provider, validate_endpoint
+    from gigaforge.provider_probe import probe_catalog, probe_provider, validate_endpoint
+    from gigaforge.providers.profiles import resolve_profile
 
+    if probe and chat_only:
+        typer.echo("config error: --probe and --chat-only are mutually exclusive.", err=True)
+        raise typer.Exit(3)
+    try:
+        profile = resolve_profile(require_ready=False)
+    except Exception as exc:
+        raise _provider_exit(exc, "setup") from None
     settings = get_settings()
+    giga = profile.protocol == "giga"
     if probe:
-        results = probe_provider(settings)
+        results = probe_provider(settings) if giga else probe_catalog(profile.base_url, bundle=settings.ca_cert)
         for item in results:
             status = f" (HTTP {item.status})" if item.status is not None else ""
             typer.echo(f"{item.stage}: {item.outcome}{status}")
@@ -915,35 +952,45 @@ def smoke(
             typer.echo("hint: set GIGAFORGE_CA_CERT to a verified provider CA bundle.", err=True)
         raise typer.Exit(0 if all(item.ok for item in results) else 1)
 
-    try:
-        validate_endpoint(settings.auth_url)
-        validate_endpoint(settings.base_url)
-    except ValueError:
-        typer.echo("config error: use HTTPS endpoints without embedded credentials or query parameters.", err=True)
-        raise typer.Exit(3) from None
-    if not settings.verify:
-        typer.echo("config error: authenticated smoke requires certificate verification. Use --probe or GIGAFORGE_CA_CERT.", err=True)
-        raise typer.Exit(3)
+    if giga:
+        try:
+            validate_endpoint(settings.auth_url)
+            validate_endpoint(settings.base_url)
+        except ValueError:
+            typer.echo("config error: use HTTPS endpoints without embedded credentials or query parameters.", err=True)
+            raise typer.Exit(3) from None
+        if not settings.verify:
+            typer.echo("config error: authenticated smoke requires certificate verification. Use --probe or GIGAFORGE_CA_CERT.", err=True)
+            raise typer.Exit(3)
 
     from gigaforge.runtime import build_runtime
 
     rt = None
     stage = "setup"
+    count = int(giga) + int(not chat_only) + 1
+    step = 0
+
+    def report(message: str) -> None:
+        nonlocal step
+        step += 1
+        typer.echo(f"[{step}/{count}] {message}")
+
     try:
         rt = build_runtime(require_provider=True, probe_models=False)
-        stage = "OAuth"
-        rt.token_provider.get_token()
-        typer.echo("[1/3] OAuth ok")
-
-        stage = "models"
-        ms = rt.client.list_models()
-        typer.echo(f"[2/3] models: {len(ms)} available")
+        if giga:
+            stage = "OAuth"
+            rt.token_provider.get_token()
+            report("OAuth ok")
+        if not chat_only:
+            stage = "models"
+            ms = rt.client.list_models()
+            report(f"models: {len(ms)} available")
 
         stage = "chat"
-        route = rt.pipeline.router.route("summarize")
+        model = rt.pipeline.router.route("summarize").model if giga else profile.model
         res = rt.client.complete(
             [{"role": "user", "content": "Say 'pong' and nothing else."}],
-            model=route.model,
+            model=model,
             temperature=0.0,
             max_tokens=10,
             task_id="smoke",
@@ -957,24 +1004,11 @@ def smoke(
             for key, val in (res.usage or {}).items()
             if key in {"prompt_tokens", "completion_tokens", "total_tokens"} and type(val) is int
         }
-        typer.echo(f"[3/3] chat ok: 'pong' usage={usage}")
+        report(f"chat ok: 'pong' usage={usage}")
     except typer.Exit:
         raise
     except Exception as exc:
-        # Never echo URLs, HTTP response bodies or arbitrary provider messages.
-        status = getattr(exc, "status", None)
-        status_text = f" (HTTP {status})" if type(status) is int and 100 <= status <= 599 else ""
-        if certificate_failure(exc):
-            typer.echo(f"{stage} error: certificate verification failed. Set GIGAFORGE_CA_CERT.", err=True)
-            raise typer.Exit(1) from None
-        if isinstance(exc, AuthError):
-            typer.echo(f"{stage} auth error{status_text}. Check the key and scope; use smoke --probe for TLS and GIGAFORGE_CA_CERT diagnostics.", err=True)
-            raise typer.Exit(3) from None
-        if isinstance(exc, GigaForgeError):
-            typer.echo(f"{stage} upstream error{status_text}.", err=True)
-        else:
-            typer.echo(f"{stage} error. Check configuration and run smoke --probe.", err=True)
-        raise typer.Exit(1) from None
+        raise _provider_exit(exc, stage) from None
     finally:
         if rt is not None:
             rt.aclose()
@@ -1594,34 +1628,40 @@ app.command(name="app", hidden=True)(desktop)
 def providers(
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
-    """List the registered model providers and their capabilities."""
-    try:
-        from gigaforge.providers.registry import default_registry
-        from gigaforge.runtime import build_runtime
+    """List built-in provider presets and local configuration; never connects."""
+    from gigaforge.providers.base import ProviderNotConfigured
+    from gigaforge.providers.profiles import PROVIDER_PRESETS, resolve_profile
 
-        runtime = build_runtime()
-        rows = runtime.describe()
-        registry_rows = default_registry().describe()
-    except Exception as exc:  # noqa: BLE001
-        _emit(f"cannot inspect providers: {exc}")
-        raise typer.Exit(R.EXIT_USAGE)
+    registry_rows = [
+        {"name": preset.provider, "label": preset.label, "protocol": preset.protocol,
+         "key_env": preset.key_env, "needs_key": preset.needs_key,
+         "preset_base_url": preset.base_url}
+        for preset in PROVIDER_PRESETS
+    ]
+    rows: dict[str, Any] = {"network_checked": False}
+    try:
+        profile = resolve_profile(require_ready=False)
+        rows["provider"] = profile.provider
+        rows["protocol"] = profile.protocol
+        rows["key_env"] = profile.key_env
+        rows["key_present"] = profile.has_key
+        try:
+            resolve_profile()
+        except ProviderNotConfigured:
+            rows["status"] = "incomplete"
+        else:
+            rows["status"] = "configured"
+    except ProviderNotConfigured:
+        rows.update(provider=None, status="invalid configuration")
+
     if as_json:
         _emit(R.render_json({"live": rows, "registry": registry_rows}), machine=True)
         return
-    _emit(f"live provider: {rows.get('provider')}  "
-          f"({'read-only' if rows.get('offline') else 'runnable'})")
+    _emit(f"selected: {rows.get('provider') or '—'} ({rows['status']}; not connected)")
     for row in registry_rows:
-        name = row.get("name", "?")
-        if row.get("error"):
-            _emit(f"  [--] {name}: {row['error']}")
-            continue
-        caps = row.get("capabilities") or {}
-        flags = ", ".join(
-            f"{key}={value}" for key, value in caps.items() if value not in (None, "", 0, False)
-        )
-        _emit(f"  [ok] {name}: {flags or 'no capabilities reported'}")
-    _emit("select with GIGAFORGE_PROVIDER=giga|openai "
-          "(openai also needs GIGAFORGE_OPENAI_BASE_URL + GIGAFORGE_OPENAI_API_KEY)")
+        key_hint = f"; key: {row['key_env']}" if row["needs_key"] and row["key_env"] else ""
+        _emit(f"  {row['name']}: {row['label']} [{row['protocol']}{key_hint}]")
+    _emit("Set GIGAFORGE_PROVIDER to a preset ID. Use smoke --probe to check the selected endpoint.")
 
 
 @app.command()

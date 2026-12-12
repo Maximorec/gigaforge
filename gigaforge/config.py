@@ -5,6 +5,10 @@ import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gigaforge.providers.profiles import ProviderProfile
 
 
 def _env(key: str, default: str) -> str:
@@ -94,6 +98,10 @@ class Settings:
     # Placed last because Python dataclasses require all default-valued
     # fields to come AFTER any required-positional field.
     auth_key: str = field(default="", repr=False)  # base64(client_id:client_secret)
+
+    # Resolved per runtime, never cached globally by get_settings(). Preserve
+    # the exact endpoint across project switches and isolated Goal runtimes.
+    provider_profile: ProviderProfile | None = field(default=None, repr=False)
 
     @property
     def default_model(self) -> str:

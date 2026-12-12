@@ -347,7 +347,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._saved_model_choice = ""
             self._load_initial_model_catalog()
             saved_model = str(self._settings.value("model/selected", "") or "").strip()
-            if saved_model:
+            if saved_model and self.activeProvider == "giga":
                 try:
                     self.ctx.set_model(saved_model)
                     self._saved_model_choice = saved_model
@@ -407,8 +407,99 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def mode(self) -> str:
             return self._mode
 
+        @Property(list, constant=True)
+        def providerOptions(self) -> list[dict]:
+            from .provider_setup import provider_options
+
+            return provider_options()
+
+        @Property(bool, constant=True)
+        def offlinePreview(self) -> bool:
+            return self._force_offline
+
+        @Property(str, notify=stateChanged)
+        def activeProvider(self) -> str:
+            profile = getattr(self.ctx.runtime, "provider_profile", None)
+            return str(getattr(profile, "provider", "giga"))
+
+        @Property(str, notify=stateChanged)
+        def providerLabel(self) -> str:
+            profile = getattr(self.ctx.runtime, "provider_profile", None)
+            if self.activeProvider == "custom":
+                return "Custom" if self._language == "en" else "Свой сервер"
+            return str(getattr(profile, "label", "GigaChat"))
+
+        @Property(str, notify=stateChanged)
+        def providerBaseUrl(self) -> str:
+            if self.activeProvider == "giga":
+                return self.credentialBaseUrl
+            return str(getattr(self.ctx.runtime.provider_profile, "base_url", ""))
+
+        @Slot(str, str, str, result=str)
+        def providerIssue(self, provider: str, url: str, model: str) -> str:
+            from .provider_setup import provider_issue
+
+            return provider_issue(provider, url.strip(), model.strip())
+
+        @Slot(str, str, str, result=str)
+        def applyProvider(self, provider: str, url: str, model: str) -> str:
+            """Explicit session-only switch. Never send a prompt or probe a URL."""
+            if self._closed or self._running or self._credential_busy or self._model_catalog_busy:
+                return "busy"
+            issue = self.providerIssue(provider, url, model)
+            if issue:
+                return issue
+            different_server = provider != self.activeProvider or (
+                provider == "custom" and url.strip() != self.providerBaseUrl
+            )
+            if different_server and self._attached_files:
+                return "draft"
+            runtime = self.ctx.runtime
+            if not callable(getattr(runtime, "configure_provider", None)):
+                return "unavailable"
+            if getattr(runtime, "has_active_work", False):
+                return "busy"
+            try:
+                if provider == "giga":
+                    self.ctx.configure_provider(provider)
+                else:
+                    # An HTTP loopback is always explicitly unauthenticated.
+                    # HTTPS resolves the provider's own variable at the runtime
+                    # boundary; the QML form cannot name an arbitrary secret.
+                    self.ctx.configure_provider(
+                        provider,
+                        base_url=url.strip(),
+                        model=model.strip(),
+                        api_key="" if url.strip().lower().startswith("http://") else None,
+                    )
+            except Exception:
+                # Validation/transport errors can contain private user input.
+                return "failed"
+
+            # Chat engines retain a client. Reusing the session ID would also
+            # restore its messages into the next prompt on an unrelated server.
+            if different_server:
+                self._detach_transcript()
+            else:
+                self._engines.clear()
+            self._model_catalog_generation += 1
+            self._saved_model_choice = ""
+            self._live_model_choices = []
+            self._cached_model_choices = []
+            self._model_catalog_source = "configured"
+            self._model_catalog_error = ""
+            self._credential_status = ""
+            self._status = (
+                "Новый чат · предыдущая история не передана" if different_server
+                else "Провайдер выбран для сеанса · без проверки API"
+            )
+            self.stateChanged.emit()
+            return ""
+
         @Property(str, notify=stateChanged)
         def modelName(self) -> str:
+            if self.activeProvider != "giga":
+                return str(getattr(self.ctx.runtime.provider_profile, "model", "") or "")
             try:
                 return str(self.ctx.model or self.ctx.core_config.strong_model or "GigaChat")
             except Exception:  # noqa: BLE001
@@ -416,6 +507,8 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Property(list, notify=stateChanged)
         def modelChoices(self) -> list[str]:
+            if self.activeProvider != "giga":
+                return [self.modelName] if self.modelName else []
             choices: list[str] = []
             source = self._live_model_choices or self._cached_model_choices
             for value in source:
@@ -581,6 +674,9 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self.stateChanged.emit()
 
         def _load_initial_model_catalog(self) -> None:
+            # The legacy catalog and saved choice belong to GigaChat only.
+            if self.activeProvider != "giga":
+                return
             runtime = getattr(self.ctx, "runtime", None)
             catalog = getattr(runtime, "catalog", None)
             models = [str(value).strip() for value in getattr(catalog, "models", []) or []]
@@ -671,7 +767,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Slot()
         def refreshModels(self) -> None:
-            if self._model_catalog_busy or self._credential_busy:
+            if self.activeProvider != "giga" or self._model_catalog_busy or self._credential_busy:
                 return
             runtime = getattr(self.ctx, "runtime", None)
             client = getattr(runtime, "client", None)
@@ -704,7 +800,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                     result = {"catalog": catalog, "generation": generation}
                 except Exception as exc:  # noqa: BLE001 - report refresh failures to the picker
                     result = {
-                        "error": f"{type(exc).__name__}: {exc}",
+                        "error": type(exc).__name__,
                         "generation": generation,
                     }
                 self.modelCatalogFinished.emit(result)
@@ -736,6 +832,8 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Slot(str)
         def setModel(self, name: str) -> None:
+            if self.activeProvider != "giga":
+                return
             selected = str(name or "").strip()
             if self._running:
                 self._status = "Дождитесь завершения активного запуска перед сменой модели"
@@ -865,7 +963,9 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def connectionStatus(self) -> str:
             if self._force_offline:
                 return "Offline preview"
-            return "GigaChat подключён" if self.connected else "Требуется credential"
+            if self.connected:
+                return self.providerLabel + (" · configured" if self._language == "en" else " · настроен")
+            return "Not configured" if self._language == "en" else "Не настроено"
 
         @Property(bool, notify=stateChanged)
         def running(self) -> bool:
@@ -2643,25 +2743,31 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             if self._running:
                 return
             self._mode = "chat"
+            self._status = "Новый разговор"
+            self._detach_transcript()
+            self.stateChanged.emit()
+
+        def _detach_transcript(self) -> None:
+            """Start a clean context without deleting the local history."""
             self._session_id = ""
             self._engines.clear()
             self._events = []
+            self._last_event = {}
+            self._pending_goal_resume_id = ""
             self._agent_activity.clear()
             # A new conversation is a new attachment history: carrying digests
             # across chats would let a stale "unchanged" verdict suppress a file
             # the model has never actually seen.
             self._attachment_tracker = None
-            self._status = "Новый разговор"
             self._refresh_chat_sessions()
             self.eventsChanged.emit()
-            self.stateChanged.emit()
 
         @Slot(str)
         def submitPrompt(self, text: str) -> None:
             prompt = str(text or "").strip()
             original_prompt = prompt
             attachments = list(self._attached_files)
-            if (not prompt and not attachments) or self._running or self._closed:
+            if (not prompt and not attachments) or self._running or self._closed or self._credential_busy:
                 return
             if self._mode == "goal" and not self._goal_runtime_ready:
                 self._status = self._goal_runtime_status
@@ -3088,7 +3194,11 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         @Slot(str, str, str, str, bool)
         def saveCredentials(self, key: str, base_url: str, oauth_url: str,
                             scope: str, verify_tls: bool) -> None:
-            if self._credential_busy:
+            if (self._force_offline or self._credential_busy or self._running
+                    or self._model_catalog_busy or self.activeProvider != "giga"):
+                return
+            endpoints = (self.credentialBaseUrl, self.credentialOauthUrl)
+            if self._attached_files and endpoints != (base_url.strip(), oauth_url.strip()):
                 return
             if not str(key or "").strip():
                 self._credential_status = "Введите GigaChat credential для сохранения"
@@ -3123,11 +3233,23 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                             "GIGAFORGE_SCOPE": str(scope).strip(),
                             "GIGAFORGE_TLS_VERIFY_OFF": "0" if verify_tls else "1",
                         })
-                    except OSError as exc:
-                        result["save_error"] = f"{type(exc).__name__}: {exc}"
-                    self.credentialSaveFinished.emit(result)
-                except Exception as exc:  # noqa: BLE001
-                    self.credentialSaveFinished.emit({"error": f"{type(exc).__name__}: {exc}"})
+                    except OSError:
+                        result["save_error"] = True
+                    # apply_credentials returns the applied environment, including
+                    # its key. Pass only public status across the Qt boundary.
+                    status = {
+                        "model_count": len(result.get("models") or []),
+                        "save_error": bool(result.get("save_error")),
+                        "warning": bool(result.get("warning")),
+                        "error": bool(result.get("error")),
+                    }
+                except Exception:  # noqa: BLE001 - never echo credential-bearing exceptions
+                    status = {"error": True}
+                settings = getattr(runtime, "settings", None)
+                status["endpoint_changed"] = endpoints != (
+                    getattr(settings, "base_url", ""), getattr(settings, "auth_url", ""),
+                )
+                self.credentialSaveFinished.emit(status)
 
             threading.Thread(target=save, name="gigaforge-qml-credentials", daemon=True).start()
 
@@ -3137,28 +3259,29 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._model_catalog_generation += 1
             self._model_catalog_busy = False
             self._credential_busy = False
-            error = str(result.get("error") or result.get("save_error") or "")
-            warning = str(result.get("warning") or "")
-            models = result.get("models") or []
-            if error:
-                self._credential_status = f"Настройки активны, но сохранение/проверка завершились с ошибкой: {error[:180]}"
-            elif models:
-                self._credential_status = f"Подключено · найдено моделей: {len(models)} · настройки сохранены"
-            elif warning:
-                self._credential_status = f"Настройки сохранены, проверка API не прошла: {warning[:180]}"
+            if result.get("endpoint_changed"):
+                self._detach_transcript()
+            count = result.get("model_count", 0)
+            if result.get("error"):
+                self._credential_status = "Не удалось применить настройки GigaChat"
+            elif result.get("save_error"):
+                self._credential_status = "GigaChat настроен для сеанса, но настройки не сохранены"
+            elif count:
+                self._credential_status = f"Подключено · найдено моделей: {count} · настройки сохранены"
+            elif result.get("warning"):
+                self._credential_status = "Настройки сохранены, проверка API не прошла"
             else:
                 self._credential_status = "Настройки сохранены · каталог моделей пока недоступен"
             self.ctx.invalidate()
-            runtime_error = str(result.get("error") or "")
             catalog = getattr(getattr(self.ctx, "runtime", None), "catalog", None)
-            if runtime_error:
+            if result.get("error"):
                 self._live_model_choices = []
-                self._model_catalog_source = (
-                    "cache" if self._cached_model_choices else "configured"
-                )
-                self._model_catalog_error = runtime_error
-            elif catalog is not None:
-                self._apply_model_catalog(catalog)
+                self._model_catalog_source = "cache" if self._cached_model_choices else "configured"
+                self._model_catalog_error = "ConfigurationError: GigaChat"
+            else:
+                self._engines.clear()
+                if catalog is not None:
+                    self._apply_model_catalog(catalog)
             self.credentialSaved.emit(result)
             self.stateChanged.emit()
 

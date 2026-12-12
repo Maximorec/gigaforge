@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import "AgentEvidence.js" as Evidence
@@ -14,15 +15,21 @@ Item {
     readonly property var measuredSteps: demoOnly ? [] : bridge.lastSteps
     readonly property var selectedStep: selectedStepIndex >= 0 && selectedStepIndex < root.measuredSteps.length
         ? root.measuredSteps[selectedStepIndex] : null
-    readonly property var evidence: Evidence.snapshot(bridge.events, bridge.agents, bridge.running)
+    readonly property var evidence: Window.window && Window.window.agentEvidenceStore
+        ? Window.window.agentEvidenceStore.current : Evidence.snapshot(bridge.events, bridge.agents, bridge.running)
     readonly property int boundary: evidence.boundary
+    property int previousBoundary: -1
     readonly property var runtimeAgents: evidence.participants
     property string traceId: ""
+    property bool errorsOnly: false
     readonly property var selectedAgent: runtimeAgents.find(function(agent) {
         return agent.id === root.traceId
     }) || null
-    readonly property var runtimeEvents: selectedAgent ? selectedAgent.trace
+    readonly property var traceEvents: selectedAgent ? selectedAgent.trace
         : evidence.events.filter(function(event) { return event.tag !== "pipeline.plan" }).reverse()
+    readonly property var errorEvents: traceEvents.filter(function(event) { return event.state === "error" })
+    readonly property var runtimeEvents: errorsOnly ? errorEvents : traceEvents
+    readonly property int reportedOutcomes: evidence.counts.completed + evidence.counts.error
     readonly property var taskPlan: {
         const data = evidence.plan
         if (!data) return null
@@ -32,14 +39,22 @@ Item {
                                score: Number(data.score) || 0, judge: data.judge === true} : null
     }
     onBoundaryChanged: {
-        if (bridge.running && root.evidence.events.length && root.selectedAgent)
+        // Preserve the filter on rolling-window eviction, not on a new command
+        // that already contains activity from the same role in this update.
+        const evicted = boundary < previousBoundary && bridge.running && evidence.events.length > 0
+        previousBoundary = boundary
+        if (evicted)
             return
         root.traceId = ""
+        root.errorsOnly = false
         root.selectedStepIndex = -1
     }
     Keys.onEscapePressed: function(event) {
-        event.accepted = root.traceId.length > 0
-        root.traceId = ""
+        event.accepted = root.errorsOnly || root.traceId.length > 0
+        if (root.errorsOnly)
+            root.errorsOnly = false
+        else
+            root.traceId = ""
     }
 
     ThemeTokens { id: themeTokens; themeName: bridge.appearanceTheme; light: bridge.isLightTheme; compact: bridge.density === "compact" }
@@ -314,7 +329,17 @@ Item {
                             Layout.fillWidth: true
                             Text { text: root.tr("УЧАСТНИКИ ЗАПУСКА", "RUN PARTICIPANTS"); color: themeTokens.mist; font.family: themeTokens.mono; font.pixelSize: Math.round(9.5 * root.textScale); font.letterSpacing: 1.2 }
                             Item { Layout.fillWidth: true }
-                            Text { text: String(root.runtimeAgents.length); color: themeTokens.ink3; font.family: themeTokens.mono; font.pixelSize: Math.round(9 * root.textScale) }
+                            Text {
+                                objectName: "orchestrationOutcomes"
+                                text: root.tr("С итогом: ", "Outcomes: ") + root.reportedOutcomes + "/" + root.runtimeAgents.length
+                                visible: root.runtimeAgents.length > 0
+                                color: themeTokens.ink3
+                                font.family: themeTokens.mono
+                                font.pixelSize: Math.round(9 * root.textScale)
+                                Accessible.name: text
+                                Accessible.description: root.tr("Итоги включают ошибки. Учитываются только участники с именами.",
+                                    "Outcomes include errors. Only named participants are counted.")
+                            }
                         }
                         ListView {
                             id: runTeamList
@@ -322,13 +347,14 @@ Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            model: root.runtimeAgents
+                            model: root.runtimeAgents.length
                             spacing: 3
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             delegate: Button {
                                 id: participant
                                 required property int index
-                                required property var modelData
+                                readonly property var modelData: root.runtimeAgents[index]
+                                    || ({id: "", name: "", state: "unknown", trace: []})
                                 readonly property string stateLabel: Evidence.label(modelData.state, root.language)
                                 readonly property string evidenceLabel: modelData.trace.length
                                     ? Evidence.detail(modelData.trace[0])
@@ -342,7 +368,10 @@ Item {
                                 ToolTip.visible: hovered || visualFocus
                                 ToolTip.text: Accessible.name
                                 ToolTip.delay: 350
-                                onClicked: root.traceId = root.traceId === modelData.id ? "" : modelData.id
+                                onClicked: {
+                                    root.errorsOnly = false
+                                    root.traceId = root.traceId === modelData.id ? "" : modelData.id
+                                }
                                 background: Rectangle {
                                     radius: themeTokens.radiusControl
                                     color: root.traceId === participant.modelData.id ? themeTokens.aquaTint
@@ -430,10 +459,36 @@ Item {
                                 font.letterSpacing: 1.2
                             }
                             Button {
+                                objectName: "orchestrationErrorsOnly"
+                                visible: root.errorsOnly || root.errorEvents.length > 0
+                                text: root.errorsOnly ? root.tr("Снять фильтр", "Clear filter")
+                                    : root.tr("Ошибки: ", "Errors: ") + root.errorEvents.length
+                                Accessible.name: text
+                                Accessible.description: root.tr("Только события с ошибками в текущей выборке",
+                                    "Only errors in the retained events for this selection")
+                                onClicked: root.errorsOnly = !root.errorsOnly
+                                background: Rectangle {
+                                    radius: themeTokens.radiusControl
+                                    color: themeTokens.redTint
+                                    border.color: parent.visualFocus || root.errorsOnly ? themeTokens.redInk : "transparent"
+                                }
+                                contentItem: Text {
+                                    text: parent.text
+                                    color: themeTokens.redInk
+                                    font.family: themeTokens.text
+                                    font.pixelSize: Math.round(10 * root.textScale)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                            Button {
                                 visible: root.selectedAgent !== null
                                 objectName: "orchestrationAllEvents"
                                 text: root.tr("Все события", "All events")
-                                onClicked: root.traceId = ""
+                                onClicked: {
+                                    root.errorsOnly = false
+                                    root.traceId = ""
+                                }
                                 background: Rectangle { radius: themeTokens.radiusControl; color: themeTokens.surface2; border.color: parent.visualFocus ? themeTokens.aquaInk : themeTokens.line }
                                 contentItem: Text { text: parent.text; color: themeTokens.ink2; font.family: themeTokens.text; font.pixelSize: Math.round(10 * root.textScale); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                             }
@@ -464,7 +519,8 @@ Item {
                             Text {
                                 anchors.centerIn: parent
                                 visible: root.runtimeEvents.length === 0
-                                text: root.tr("События появятся, когда runtime сообщит шаг, инструмент или ошибку.", "Events appear when runtime reports a step, tool call or error.")
+                                text: root.errorsOnly ? root.tr("В текущей выборке нет ошибок.", "No errors in retained events.")
+                                    : root.tr("События появятся, когда runtime сообщит шаг, инструмент или ошибку.", "Events appear when runtime reports a step, tool call or error.")
                                 color: themeTokens.ink3
                                 font.family: themeTokens.text
                                 font.pixelSize: Math.round(10 * root.textScale)

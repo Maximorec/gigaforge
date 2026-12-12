@@ -45,6 +45,8 @@ Popup {
         { id: "newChat", ru: "Новый чат", en: "New chat", key: "Ctrl+N", disabled: staged || bridge.running },
         { id: "toggleChat", ru: "Открыть плавающий чат", en: "Open floating chat", key: "Ctrl+Shift+C" },
         { id: "toggleTerminal", ru: "Открыть консоль проекта", en: "Open project terminal", key: "Ctrl+Shift+J" },
+        { id: "providerSetup", ru: "Провайдер и модель", en: "Provider and model", key: "",
+          aliases: "base url api endpoint подключения сервер openai anthropic ollama" },
         { id: "theme", ru: "Сменить тему", en: "Cycle theme", key: "" },
         { id: "help", ru: "Сочетания клавиш", en: "Keyboard shortcuts", key: "Ctrl+/" }
     ]

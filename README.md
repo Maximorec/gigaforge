@@ -150,30 +150,23 @@ gigaforge agents          # catalog: name, family, stage, role
 
 ### Providers
 
-GigaChat is the default. `GIGAFORGE_PROVIDER=auto` (the default) uses the
-official `gigachat` SDK when it is installed and a credential is present, and
-falls back to the in-repo client otherwise. An OpenAI-compatible endpoint is a
-drop-in selection:
+GigaChat is the default. Presets include OpenAI, Anthropic, OpenRouter,
+DeepSeek, Groq, Mistral, Gemini, Ollama and LM Studio. For a different
+OpenAI-compatible Base URL use the **custom** profile and a key issued by
+that gateway. See [Wave 6 provider setup and verification](docs/NEXT_WAVE6.md).
 
 ```bash
-GIGAFORGE_PROVIDER=openai
-GIGAFORGE_OPENAI_BASE_URL=https://api.openai.com/v1
-GIGAFORGE_OPENAI_API_KEY=...
+export GIGAFORGE_PROVIDER=openai
+export GIGAFORGE_OPENAI_MODEL='your-supported-model-id'
+# Set GIGAFORGE_OPENAI_API_KEY securely in the running process.
+gigaforge providers       # local configuration, no network
+gigaforge smoke --probe   # keyless reachability, not an inference test
 ```
 
-```bash
-gigaforge providers       # what is registered, what is configured
-```
-
-**Structured output.** The live API accepts `response_format` and ignores it.
-The mechanism it enforces is `functions` + `function_call`, and the answer comes
-back in `function_call.arguments` with an empty `content`. Both providers
-translate to that form, so a schema is honoured in the default configuration
-rather than only when the SDK transport happens to be selected.
-
-The async transports (HTTPX, SSE) sit under one blocking bridge,
-`core/sync_adapter.SyncChatClient`, so the synchronous DAG never touches an event
-loop and the connection pool survives a whole run.
+Provider profiles share GigaForge's transport interface, not feature parity.
+The Claude Messages adapter is text-only. Streaming, native tool calling and
+schema guarantees are protocol- and model-specific. An invalid profile does
+not cause GigaForge to send prompts to another provider.
 
 ### MCP
 

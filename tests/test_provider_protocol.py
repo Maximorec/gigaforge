@@ -303,3 +303,173 @@ def test_typed_certificate_error_is_distinct_from_upstream_failure(monkeypatch):
     assert "OAuth: certificate verification failed" in result.output
     assert "models: upstream unavailable (HTTP 503)" in result.output
     assert "GIGAFORGE_CA_CERT" in result.output and "synthetic-secret" not in result.output
+
+
+def _custom_profile(monkeypatch, *, base="https://gateway.invalid/v1", key=""):
+    monkeypatch.setenv("GIGAFORGE_PROVIDER", "custom")
+    monkeypatch.setenv("GIGAFORGE_CUSTOM_BASE_URL", base)
+    monkeypatch.setenv("GIGAFORGE_CUSTOM_MODEL", "fixture/chat")
+    monkeypatch.setenv("GIGAFORGE_CUSTOM_API_KEY", key)
+
+
+def test_provider_inventory_is_static_and_does_not_expose_configured_secrets(monkeypatch):
+    from gigaforge import runtime
+
+    _custom_profile(monkeypatch, key="synthetic-secret")
+    monkeypatch.setattr(runtime, "build_runtime", lambda **kw: pytest.fail("runtime created"))
+    monkeypatch.setattr(httpx.Client, "__init__", lambda *a, **k: pytest.fail("network transport"))
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", lambda *a, **k: pytest.fail("async network transport"))
+    result = CliRunner().invoke(app, ["providers", "--json"])
+    assert result.exit_code == 0, result.output
+    info = json.loads(result.output)
+    assert info["live"]["provider"] == "custom"
+    assert info["live"]["status"] == "configured"
+    assert info["live"]["network_checked"] is False
+    assert {row["name"] for row in info["registry"]} >= {
+        "giga", "openai", "custom", "openrouter", "groq", "deepseek", "mistral",
+        "gemini", "ollama", "lmstudio", "anthropic",
+    }
+    assert "synthetic-secret" not in result.output and "gateway.invalid" not in result.output
+
+
+def test_non_giga_catalog_probe_is_single_keyless_request(monkeypatch):
+    import ssl
+
+    from gigaforge import runtime
+
+    _custom_profile(monkeypatch, base="http://127.0.0.1:1234/v1")
+    monkeypatch.setattr(runtime, "build_runtime", lambda **kw: pytest.fail("runtime created"))
+    monkeypatch.delenv("GIGAFORGE_CA_CERT", raising=False)
+    calls = []
+
+    def respond(request):
+        calls.append((request.method, str(request.url)))
+        assert not {"authorization", "cookie", "x-api-key"} & set(request.headers)
+        return httpx.Response(405, content=b"should never display")
+
+    init = httpx.Client.__init__
+
+    def guarded(self, *args, **kwargs):
+        assert kwargs["verify"].verify_mode == ssl.CERT_REQUIRED
+        assert kwargs["follow_redirects"] is kwargs["trust_env"] is False
+        return init(self, *args, **kwargs, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr(httpx.Client, "__init__", guarded)
+    get_settings.cache_clear()
+    try:
+        result = CliRunner().invoke(app, ["smoke", "--probe"])
+    finally:
+        get_settings.cache_clear()
+    assert result.exit_code == 0, result.output
+    assert calls == [("HEAD", "http://127.0.0.1:1234/v1/models")]
+    assert "models: reachable (HTTP 405)" in result.output and "OAuth" not in result.output
+    assert "should never display" not in result.output
+
+
+def test_chat_only_for_gateway_uses_configured_model_never_giga_oauth_or_models(monkeypatch):
+    from types import SimpleNamespace
+    from gigaforge import runtime
+
+    _custom_profile(monkeypatch, key="synthetic-key-for-smoke")
+    events = []
+
+    def complete(messages, **kwargs):
+        assert kwargs["model"] == "fixture/chat" and kwargs["max_tokens"] == 10
+        assert messages == [{"role": "user", "content": "Say 'pong' and nothing else."}]
+        events.append("chat")
+        return SimpleNamespace(content="pong", usage={"total_tokens": 2, "arbitrary": 17})
+
+    fake = SimpleNamespace(
+        token_provider=None,
+        client=SimpleNamespace(
+            complete=complete,
+            list_models=lambda: pytest.fail("chat-only should never list the catalog"),
+        ),
+        aclose=lambda: events.append("closed"),
+    )
+    monkeypatch.setattr(runtime, "build_runtime", lambda **kw: fake)
+    result = CliRunner().invoke(app, ["smoke", "--chat-only"])
+    assert result.exit_code == 0, result.output
+    assert events == ["chat", "closed"]
+    assert result.output.strip() == "[1/1] chat ok: 'pong' usage={'total_tokens': 2}"
+
+
+def test_models_drops_terminal_control_sequences_and_closes_runtime(monkeypatch):
+    from types import SimpleNamespace
+    from gigaforge import runtime
+
+    calls = []
+
+    def build(**kwargs):
+        assert kwargs == {"require_provider": True, "probe_models": False}
+        return SimpleNamespace(
+            aclose=lambda: calls.append("closed"),
+            client=SimpleNamespace(list_models=lambda: [
+                {"id": "safe\nmodel", "owned_by": "fixture\r"},
+                {"id": 123}, None,
+            ]),
+        )
+
+    monkeypatch.setattr(runtime, "build_runtime", build)
+    result = CliRunner().invoke(app, ["models"])
+    assert result.exit_code == 0, result.output
+    assert result.output == "safemodel\tfixture\n"
+    assert calls == ["closed"]
+
+
+@pytest.mark.parametrize(("provider", "base", "model"), [
+    ("custom", "https://gateway.invalid/v1", "fixture/chat"),
+    ("anthropic", "https://api.anthropic.com/v1", "claude-fixture"),
+])
+def test_selected_provider_composes_actual_runtime_for_models_and_smoke(
+    monkeypatch, tmp_path, mock_http, provider, base, model,
+):
+    monkeypatch.chdir(tmp_path)
+    for name, value in {
+        "GIGAFORGE_RUNTIME_PROFILE": "native",
+        "GIGAFORGE_PROVIDER": provider,
+        f"GIGAFORGE_{provider.upper()}_BASE_URL": base,
+        f"GIGAFORGE_{provider.upper()}_API_KEY": "synthetic-routed-key",
+        f"GIGAFORGE_{provider.upper()}_MODEL": model,
+        "GIGAFORGE_AUTH_KEY": "synthetic-wrong-provider-secret",
+        "GIGAFORGE_SKIP_MODEL_PROBE": "1",
+    }.items():
+        monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+    monkeypatch.setattr(transport, "RequestsTransport", lambda *_: pytest.fail("GigaChat OAuth used"))
+    monkeypatch.setattr(registry, "_singleton", None)
+    monkeypatch.setattr(registry, "_giga_client_holder", [])
+    monkeypatch.setattr(runtime_dependencies, "_install", lambda *a, **k: pytest.fail("installer"))
+    events = []
+    output = {"type": "message", "role": "assistant", "stop_reason": "end_turn",
+              "content": [{"type": "text", "text": "pong"}],
+              "usage": {"input_tokens": 7, "output_tokens": 1}}
+
+    def respond(request):
+        events.append((request.method, str(request.url)))
+        headers = request.headers
+        if provider == "anthropic":
+            assert headers["x-api-key"] == "synthetic-routed-key"
+            assert "authorization" not in headers and headers["anthropic-version"]
+        else:
+            assert headers["Authorization"] == "Bearer synthetic-routed-key"
+            assert "x-api-key" not in headers
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": model, "display_name": model,
+                                                      "owned_by": "fixture"}], "has_more": False})
+        sent = json.loads(request.content)
+        assert sent["model"] == model and sent["max_tokens"] == 10
+        assert sent["messages"] == [{"role": "user", "content": "Say 'pong' and nothing else."}]
+        return httpx.Response(200, json=output if provider == "anthropic" else completion("pong"))
+
+    mock_http(respond)
+    try:
+        catalog = CliRunner().invoke(app, ["models"])
+        smoke = CliRunner().invoke(app, ["smoke"])
+    finally:
+        get_settings.cache_clear()
+    assert catalog.exit_code == smoke.exit_code == 0, (catalog.output, smoke.output)
+    assert model in catalog.output and "[2/2] chat ok: 'pong'" in smoke.output
+    assert "OAuth" not in smoke.output and "synthetic" not in (catalog.output + smoke.output)
+    endpoint = "/messages" if provider == "anthropic" else "/chat/completions"
+    assert events == [("GET", base + "/models"), ("GET", base + "/models"), ("POST", base + endpoint)]

@@ -864,6 +864,11 @@ class TaskPipeline:
             self.client = changes["client"]
             if self.router is not None:
                 self.router.reconfigure(client=self.client)
+            elif self.client is not None:
+                # A read-only desktop boot has no router until first setup.
+                self.router = ModelRouter(
+                    self.client, self.config, metrics=self.metrics, trace=self.metrics.trace
+                )
         if "plan_strategy" in changes:
             self.plan_strategy = changes["plan_strategy"]
             # A strategy swapped in at runtime arrives from
@@ -1506,6 +1511,9 @@ class TaskPipeline:
             resolved = str(Path(root).resolve())
         except OSError:  # pragma: no cover - an unresolvable root is used as given
             resolved = root
+        provider = getattr(self.config, "provider_scope", "")
+        if provider:
+            resolved += "\0" + provider
         return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]
 
     def _fallback_slice_files(self, limit: int = 3) -> list[str]:

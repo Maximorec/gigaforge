@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROTOCOL = ("cli_live_commands", "provider_protocol", "provider_tls_settings")
+PROTOCOL = ("cli_live_commands", "provider_protocol", "provider_tls_settings", "anthropic_provider")
 BENCH_CORE = ("pipeline_test_gate", "swebench_budget")
 NATIVE = (
     *BENCH_CORE,

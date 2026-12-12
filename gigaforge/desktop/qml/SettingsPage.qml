@@ -6,8 +6,19 @@ Item {
     id: root
     property var host
     property var visualSettings: ({})
+    property bool staged: false
+    readonly property bool endpointChanged: baseUrl.text.trim() !== bridge.credentialBaseUrl
+        || oauthUrl.text.trim() !== bridge.credentialOauthUrl
+    readonly property bool editable: bridge.activeProvider === "giga" && !bridge.offlinePreview && !bridge.credentialBusy
     property alias credentialInput: credential
     signal visualSettingsEdited(var values)
+
+    function focusCredentials() {
+        const view = settingsScroll.contentItem
+        const point = credential.mapToItem(view.contentItem, 0, 0)
+        view.contentY = Math.max(0, Math.min(point.y - 100, view.contentHeight - view.height))
+        credential.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
 
     ThemeTokens {
         id: themeTokens
@@ -38,6 +49,59 @@ Item {
                     x: Math.max(20, (settingsScroll.availableWidth - width) / 2)
                     width: Math.min(settingsScroll.availableWidth - 40, 640)
                     spacing: 10 * root.host.densityScale
+
+                    Button {
+                        id: providerButton
+                        objectName: "settingsProviderButton"
+                        Layout.fillWidth: true
+                        Layout.topMargin: 12
+                        Layout.preferredHeight: 62
+                        padding: 0
+                        Accessible.name: root.host.tr("Провайдер и модель", "Provider and model")
+                        Accessible.description: activeProvider.text
+                        onClicked: root.host.openProviders()
+                        background: Rectangle {
+                            radius: themeTokens.radiusControl
+                            color: providerButton.hovered ? themeTokens.primaryTint : themeTokens.surface2
+                            border.color: providerButton.visualFocus ? themeTokens.primaryInk : themeTokens.lineStrong
+                            border.width: providerButton.visualFocus ? 2 : 1
+                        }
+                        contentItem: RowLayout {
+                            spacing: 12
+                            ColumnLayout {
+                                Layout.leftMargin: 14
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Text {
+                                    text: root.host.tr("Провайдер и модель", "Provider and model")
+                                    color: themeTokens.ink
+                                    font.family: themeTokens.text
+                                    font.pixelSize: Math.round(12 * root.host.textScale)
+                                    font.bold: true
+                                }
+                                Text {
+                                    id: activeProvider
+                                    objectName: "settingsProviderSummary"
+                                    Layout.fillWidth: true
+                                    text: (bridge.offlinePreview ? root.host.tr("Автономно", "Offline") + "   ·   " : "")
+                                        + bridge.providerLabel + "   /   " + bridge.modelName
+                                    textFormat: Text.PlainText
+                                    color: themeTokens.ink2
+                                    font.family: themeTokens.mono
+                                    font.pixelSize: Math.round(10.5 * root.host.textScale)
+                                    elide: Text.ElideMiddle
+                                }
+                            }
+                            Text {
+                                Layout.rightMargin: 14
+                                text: root.host.tr("Выбрать  ›", "Choose  ›")
+                                color: themeTokens.primaryInk
+                                font.family: themeTokens.text
+                                font.pixelSize: Math.round(11 * root.host.textScale)
+                                font.bold: true
+                            }
+                        }
+                    }
 
                     JubileeStudio {
                         host: root.host
@@ -261,7 +325,7 @@ Item {
                     }
 
                     Text {
-                        text:root.host.tr("01 · Подключение", "01 · Connection")
+                        text:root.host.tr("01 · Подключение GigaChat", "01 · GigaChat connection")
                         color: themeTokens.mist
                         font.family: themeTokens.display
                         font.pixelSize: Math.round(9.5 * root.host.textScale)
@@ -272,11 +336,17 @@ Item {
                     Rectangle { Layout.fillWidth: true; height: 1; color: themeTokens.rule }
 
                     Text {
-                        text: bridge.credentialConfigured
-                              ? root.host.tr("Ключ сохранён в .env проекта. Введите новый, чтобы заменить.",
-                                          "A key is saved in the project .env. Enter a new one to replace it.")
-                              : root.host.tr("Ключ ещё не сохранён: окно работает только на чтение.",
-                                          "No key is saved yet; the window is read-only.")
+                        text: bridge.activeProvider !== "giga"
+                              ? root.host.tr("Для изменения OAuth сначала выберите GigaChat в разделе «Провайдер и модель».",
+                                             "Choose GigaChat under Provider and model before editing OAuth settings.")
+                              : bridge.offlinePreview
+                              ? root.host.tr("В автономном режиме сохранение и проверка ключа отключены.",
+                                             "Saving and verifying a key is disabled in offline preview.")
+                              : bridge.credentialConfigured
+                              ? root.host.tr("Ключ GigaChat задан. Введите новый, чтобы заменить.",
+                                             "A GigaChat key is configured. Enter a new one to replace it.")
+                              : root.host.tr("Ключ GigaChat не задан. Для других провайдеров используйте «Провайдер и модель».",
+                                             "No GigaChat key. For other providers use Provider and model.")
                         color: themeTokens.graphite
                         font.pixelSize: Math.round(11.5 * root.host.textScale)
                         wrapMode: Text.WordWrap
@@ -296,6 +366,8 @@ Item {
                     TextField {
                         id: credential
                         objectName: "settingsCredentialField"
+                        readOnly: !root.editable
+                        Accessible.name: root.host.tr("Ключ GigaChat", "GigaChat key")
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         placeholderText: bridge.credentialConfigured
@@ -329,6 +401,7 @@ Item {
                     }
                     TextField {
                         id: baseUrl
+                        readOnly: !root.editable
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         placeholderText: ""
@@ -360,6 +433,7 @@ Item {
                     }
                     TextField {
                         id: oauthUrl
+                        readOnly: !root.editable
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         placeholderText: ""
@@ -391,6 +465,7 @@ Item {
                     }
                     TextField {
                         id: scope
+                        readOnly: !root.editable
                         Layout.fillWidth: true
                         Layout.preferredHeight: 34
                         placeholderText: ""
@@ -417,6 +492,7 @@ Item {
                     CheckBox {
                         id: tlsCheck
                         objectName: "settingsTlsCheck"
+                        enabled: root.editable
                         text:root.host.tr("Проверять TLS-сертификат", "Verify TLS certificate")
                         checked: bridge.verifyTls
                         Layout.fillWidth: true
@@ -457,6 +533,19 @@ Item {
                         Layout.fillWidth: true
                     }
 
+                    Text {
+                        visible: root.endpointChanged && root.editable
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: root.staged
+                            ? root.host.tr("Сохраните черновик отдельно и очистите поле чата и вложения перед сменой сервера.",
+                                           "Save your draft elsewhere and clear the composer and attachments before changing servers.")
+                            : root.host.tr("Смена сервера начнёт новый чат. История останется на этом компьютере.",
+                                           "Switching servers starts a new chat. History stays on this computer.")
+                        color: root.staged ? themeTokens.amberInk : themeTokens.primaryInk
+                        font.pixelSize: Math.round(11 * root.host.textScale)
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: 4 * root.host.densityScale
@@ -466,7 +555,8 @@ Item {
                             text: bridge.credentialConfigured
                                 ? root.host.tr("Сохранить и проверить", "Save and verify")
                                 : root.host.tr("Подключить GigaChat", "Connect GigaChat")
-                            enabled: !bridge.running && !bridge.credentialBusy
+                            enabled: root.editable && !bridge.running && !bridge.modelCatalogBusy
+                                && !(root.staged && root.endpointChanged)
                             onClicked: bridge.saveCredentials(credential.text, baseUrl.text, oauthUrl.text, scope.text, tlsCheck.checked)
                             Layout.preferredHeight: 30
                             background: Rectangle {
@@ -693,12 +783,15 @@ Item {
             }
 
             Rectangle {
+                visible: statusPanel.visible
                 Layout.preferredWidth: 1
                 Layout.fillHeight: true
                 color: themeTokens.rule
             }
 
             Rectangle {
+                id: statusPanel
+                visible: root.width >= 880 && root.height >= 630
                 Layout.preferredWidth: 328
                 Layout.fillHeight: true
                 color: themeTokens.paper
@@ -721,10 +814,16 @@ Item {
 
                     Repeater {
                         model: [
-                            { k: root.host.tr("Ключ", "Key"),
-                              v: bridge.credentialConfigured ? root.host.tr("сохранён", "saved") : root.host.tr("не задан", "not set"),
+                            { k: root.host.tr("Провайдер", "Provider"), v: bridge.providerLabel, c: themeTokens.ink },
+                            bridge.activeProvider !== "giga"
+                            ? { k: root.host.tr("Протокол", "Protocol"),
+                                v: bridge.activeProvider === "anthropic" ? "Messages" : "Chat Completions", c: themeTokens.ink }
+                            : { k: root.host.tr("Ключ GigaChat", "GigaChat key"),
+                              v: bridge.credentialConfigured ? root.host.tr("задан", "set") : root.host.tr("не задан", "not set"),
                               c: bridge.credentialConfigured ? themeTokens.verified : themeTokens.fail },
-                            { k: root.host.tr("Проверка TLS", "TLS verification"),
+                            bridge.activeProvider !== "giga"
+                            ? { k: "Base URL", v: bridge.providerBaseUrl, c: themeTokens.ink }
+                            : { k: "TLS · GigaChat",
                               v: bridge.verifyTls ? root.host.tr("включена", "on") : root.host.tr("выключена", "off"),
                               c: bridge.verifyTls ? themeTokens.verified : themeTokens.warn },
                             { k: root.host.tr("Модель", "Model"), v: bridge.modelName, c: themeTokens.ink },
@@ -783,8 +882,8 @@ Item {
                     }
                     Text {
                         text: root.host.tr(
-                            "Ключ и адреса — в .env проекта. Без ключа окно работает только на чтение: телеметрия, индекс и команды доступны, запуск — нет.",
-                            "The key and URLs are stored in the project .env. Without a key, the window is read-only: telemetry, the index and commands remain available, but runs cannot start."
+                            "Выбор провайдера действует в этом сеансе. Для внешних API ключ берётся из переменной окружения.",
+                            "Provider selection lasts for this session. External API keys come from environment variables."
                         )
                         color: themeTokens.graphite
                         font.pixelSize: Math.round(11 * root.host.textScale)
@@ -793,7 +892,7 @@ Item {
                         Layout.fillWidth: true
                     }
                     Text {
-                        text:root.host.tr("В трассы, логи и диффы попадает только имя переменной.", "Only the variable name reaches traces, logs and diffs.")
+                        text:root.host.tr("Отдельная форма GigaChat сохраняет ключ и адреса в .env.", "The separate GigaChat form saves its key and URLs to .env.")
                         color: themeTokens.mist
                         font.pixelSize: Math.round(10 * root.host.textScale)
                         wrapMode: Text.WordWrap
