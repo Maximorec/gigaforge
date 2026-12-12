@@ -26,7 +26,7 @@ Item {
         const query = searchText.trim().toLocaleLowerCase()
         if (!query)
             return section.keys
-        return JubileeReference.visualKeys.filter(function(key) {
+        return JubileeReference.studioKeys.filter(function(key) {
             return root.labelFor(key).toLocaleLowerCase().indexOf(query) >= 0
                 || key.toLocaleLowerCase().indexOf(query) >= 0
         })
@@ -41,7 +41,7 @@ Item {
     function applyPreset(preset) {
         if (!preset || !preset.values)
             return
-        const next = Object.assign({}, visualSettings, preset.values)
+        const next = JubileeReference.applyProfile(visualSettings, preset.values)
         visualSettingsEdited(next)
     }
 
@@ -121,7 +121,7 @@ Item {
                 }
             }
             Text {
-                text: String(JubileeReference.visualKeys.length)
+                text: String(JubileeReference.studioKeys.length)
                     + root.host.tr(" параметров", " controls")
                 color: tokens.ink3
                 font.family: tokens.mono
@@ -145,8 +145,8 @@ Item {
                     Layout.preferredHeight: 30 * root.host.densityScale
                     text: modelData.label
                     onClicked: {
-                        for (let index = 0; index < JubileeReference.builtPresets.length; index++) {
-                            const preset = JubileeReference.builtPresets[index]
+                        for (let index = 0; index < JubileeReference.studioPresets.length; index++) {
+                            const preset = JubileeReference.studioPresets[index]
                             if (preset.name === modelData.preset) {
                                 root.applyPreset(preset)
                                 break
@@ -263,7 +263,7 @@ Item {
                     columnSpacing: 6 * root.host.densityScale
                     rowSpacing: 5 * root.host.densityScale
                     Repeater {
-                        model: JubileeReference.builtPresets
+                        model: JubileeReference.studioPresets
                         delegate: Button {
                             id: workspacePresetButton
                             required property var modelData

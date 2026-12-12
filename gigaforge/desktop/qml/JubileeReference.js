@@ -19,6 +19,13 @@ var defaults = {
     spectralBalance: 60, tessellation: 100
 }
 
+// Preserve old data-only contracts; the current shell does not advertise
+// the legacy modules unless their runtime wiring is restored.
+var legacyKeys = ["semanticChoreography", "aureaComposition", "smartComposition",
+    "sculptedAnatomy", "temporalDesign", "materialDesign", "spatialMorph",
+    "luxOptics", "harmonia"]
+for (const key of legacyKeys) defaults[key] = false
+
 var qualities = {
     eco: { fibers: 18, steps: 64, particles: 15, dpr: 1, fps: 20 },
     balanced: { fibers: 54, steps: 108, particles: 42, dpr: 1.3, fps: 30 },
@@ -46,6 +53,8 @@ var visualKeys = Object.keys(defaults).filter(function(key) {
     return ["left", "right", "compact", "ctx", "graphShare"].indexOf(key) < 0
 })
 
+var studioKeys = visualKeys.filter(function(key) { return legacyKeys.indexOf(key) < 0 })
+
 var sections = [
     { key: "appearance", ru: "Стиль", en: "Appearance",
       keys: ["theme", "spectrum", "profile", "palette", "colorA", "colorB", "colorC",
@@ -68,7 +77,7 @@ var sections = [
       keys: ["quality", "adaptive", "renderer", "frameBudget", "core3d", "neural"] }
 ]
 
-var builtPresets = [
+var studioPresets = [
     { name: "Genesis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
     { name: "Genesis Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
     { name: "Apotheosis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 105, flowWidth: 160, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
@@ -143,4 +152,68 @@ function paletteFor(settings) {
             return String(config[colorKey] || defaults[colorKey])
         })
     return palettes[key] || palettes.aurora
+}
+
+
+var legacyPresets = [
+    { name: "Forma · Adaptive Atelier", values: { aureaComposition:true, smartComposition:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Aurea · Living Architecture", values: { aureaComposition:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Anima · Sculpted Intelligence", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Tempo · Living Sequence", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Materia · Optical Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Harmonia · Unified Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, luxOptics:true, harmonia:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Lux · Spectral Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, luxOptics:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Morphos · Living Continuity", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Noesis · Semantic Aurora", values: { renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"immersive", adaptive:"auto", intensity:105, flowWidth:145, curvature:108, fiberSilk:118, silkFolds:112, bloom:108, resonance:110, branching:120, readingCalm:105, quality:"balanced" } }
+]
+var builtPresets = legacyPresets.concat(studioPresets)
+
+// A portable profile is data, never QML/JavaScript. Drop unknown fields,
+// validate each known field and preserve explicitly chosen layout/motion.
+function sanitizeVisual(values) {
+    const input = values && typeof values === "object" && !Array.isArray(values) ? values : ({})
+    const result = Object.assign({}, defaults)
+    for (const key of Object.keys(defaults)) {
+        if (!Object.prototype.hasOwnProperty.call(input, key)) continue
+        const value = input[key]
+        if (typeof defaults[key] === "boolean") {
+            if (typeof value === "boolean") result[key] = value
+        } else if (typeof defaults[key] === "number") {
+            const limit = ranges[key] || ({left:[180,420],right:[240,480]})[key]
+            if (typeof value === "number" && Number.isFinite(value) && limit)
+                result[key] = Math.max(limit[0], Math.min(limit[1], value))
+        } else if (/^color[A-E]$/.test(key)) {
+            if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value)) result[key] = value
+        } else if (optionValues(key).indexOf(value) >= 0) {
+            result[key] = value
+        }
+    }
+    return result
+}
+
+function applyProfile(current, profile) {
+    const next = Object.assign({}, defaults, profile || ({}))
+    const previous = sanitizeVisual(current)
+    const preserve = ["theme", "motion", "semanticChoreography", "left", "right", "compact", "ctx", "graphShare"]
+    for (const key of preserve) next[key] = previous[key]
+    return sanitizeVisual(next)
+}
+
+function visualSnapshot(values) {
+    const source = sanitizeVisual(values)
+    const result = ({})
+    for (const key of visualKeys) result[key] = source[key]
+    return result
+}
+
+function decodeProfile(text) {
+    if (typeof text !== "string" || text.length > 65536) return null
+    try {
+        const item = JSON.parse(text)
+        if (!item || item.schema !== "gigaforge.visual-preset" || item.version !== 1
+                || typeof item.name !== "string" || !item.name.trim()
+                || !item.values || typeof item.values !== "object" || Array.isArray(item.values)) return null
+        if (!visualKeys.some(function(key) { return Object.prototype.hasOwnProperty.call(item.values, key) })) return null
+        return {name: item.name.trim().slice(0, 80), values: visualSnapshot(item.values)}
+    } catch (error) { return null }
 }

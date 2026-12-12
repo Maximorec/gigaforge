@@ -891,22 +891,50 @@ def models(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) ->
 
 
 @app.command()
-def smoke(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> None:
-    """Live connectivity smoke test against GigaChat (OAuth + models + 1 chat)."""
-    from gigaforge.client.errors import AuthError, UpstreamError
+def smoke(
+    verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False,
+    probe: Annotated[bool, typer.Option("--probe", help="Verify HTTPS reachability without a key or model call.")] = False,
+) -> None:
+    """Live GigaChat smoke (OAuth + models + a short chat), or keyless HTTPS preflight."""
+    from gigaforge.client.errors import AuthError, GigaForgeError
+    from gigaforge.config import get_settings
+    from gigaforge.provider_probe import certificate_failure, probe_provider, validate_endpoint
+
+    settings = get_settings()
+    if probe:
+        results = probe_provider(settings)
+        for item in results:
+            status = f" (HTTP {item.status})" if item.status is not None else ""
+            typer.echo(f"{item.stage}: {item.outcome}{status}")
+        if any("certificate" in item.outcome or "CA bundle" in item.outcome for item in results):
+            typer.echo("hint: set GIGAFORGE_CA_CERT to a verified provider CA bundle.", err=True)
+        raise typer.Exit(0 if all(item.ok for item in results) else 1)
+
+    try:
+        validate_endpoint(settings.auth_url)
+        validate_endpoint(settings.base_url)
+    except ValueError:
+        typer.echo("config error: use HTTPS endpoints without embedded credentials or query parameters.", err=True)
+        raise typer.Exit(3) from None
+    if not settings.verify:
+        typer.echo("config error: authenticated smoke requires certificate verification. Use --probe or GIGAFORGE_CA_CERT.", err=True)
+        raise typer.Exit(3)
+
     from gigaforge.runtime import build_runtime
 
     rt = None
+    stage = "setup"
     try:
-        rt = build_runtime(require_provider=True)
+        rt = build_runtime(require_provider=True, probe_models=False)
+        stage = "OAuth"
         rt.token_provider.get_token()
         typer.echo("[1/3] OAuth ok")
 
+        stage = "models"
         ms = rt.client.list_models()
         typer.echo(f"[2/3] models: {len(ms)} available")
-        for m in ms[:5]:
-            typer.echo(f"      - {m.get('id')}")
 
+        stage = "chat"
         route = rt.pipeline.router.route("summarize")
         res = rt.client.complete(
             [{"role": "user", "content": "Say 'pong' and nothing else."}],
@@ -916,21 +944,32 @@ def smoke(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> 
             task_id="smoke",
             phase="summarize",
         )
-        typer.echo(f"[3/3] chat ok: {res.content!r} usage={res.usage}")
-    except AuthError as e:
-        typer.echo(
-            f"auth error: HTTP {e.status if getattr(e, 'status', None) else 401} authentication failed\n"
-            "hint: HTTP 401: check GIGAFORGE_AUTH_KEY and GIGAFORGE_AUTH_URL. "
-            "If TLS trust fails, set GIGAFORGE_CA_CERT to a verified provider CA bundle.",
-            err=True,
-        )
-        raise typer.Exit(3) from e
-    except UpstreamError as e:
-        typer.echo(f"upstream error: {e}", err=True)
-        raise typer.Exit(1) from e
-    except Exception as e:
-        typer.echo(f"error[{type(e).__name__}]: {e}", err=True)
-        raise typer.Exit(1) from e
+        if (res.content or "").strip().casefold() != "pong":
+            typer.echo("chat response did not match the test marker", err=True)
+            raise typer.Exit(1)
+        usage = {
+            key: val
+            for key, val in (res.usage or {}).items()
+            if key in {"prompt_tokens", "completion_tokens", "total_tokens"} and type(val) is int
+        }
+        typer.echo(f"[3/3] chat ok: 'pong' usage={usage}")
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        # Never echo URLs, HTTP response bodies or arbitrary provider messages.
+        status = getattr(exc, "status", None)
+        status_text = f" (HTTP {status})" if type(status) is int and 100 <= status <= 599 else ""
+        if certificate_failure(exc):
+            typer.echo(f"{stage} error: certificate verification failed. Set GIGAFORGE_CA_CERT.", err=True)
+            raise typer.Exit(1) from None
+        if isinstance(exc, AuthError):
+            typer.echo(f"{stage} auth error{status_text}. Check the key and scope; use smoke --probe for TLS and GIGAFORGE_CA_CERT diagnostics.", err=True)
+            raise typer.Exit(3) from None
+        if isinstance(exc, GigaForgeError):
+            typer.echo(f"{stage} upstream error{status_text}.", err=True)
+        else:
+            typer.echo(f"{stage} error. Check configuration and run smoke --probe.", err=True)
+        raise typer.Exit(1) from None
     finally:
         if rt is not None:
             rt.aclose()

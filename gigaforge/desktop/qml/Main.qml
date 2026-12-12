@@ -29,9 +29,9 @@ ApplicationWindow {
     color: themeTokens.paper
 
     property string activePage: bridge.startPage
-    property var jubileeVisualSettings: Object.assign(
-        {}, JubileeReference.defaults, visualSettingsStore.values || ({})
-    )
+    property var jubileeVisualSettings: JubileeReference.sanitizeVisual(visualSettingsStore.values)
+    readonly property bool materialDesign: bridge.appearanceTheme === "jubilee"
+        && (jubileeVisualSettings.materialDesign === true || jubileeVisualSettings.profile === "focus")
     property string activeWorkspaceTab: activePage === "files" ? "code"
         : activePage === "orchestrate" ? "plan" : "dialog"
     property string observedWorkspaceMode: bridge.mode
@@ -45,6 +45,35 @@ ApplicationWindow {
     property bool terminalWindowOpen: false
     property bool chatWindowOpen: false
     property bool chatHistoryVisible: true
+    readonly property bool chatShortcutAllowed: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        && !approvalDialog.visible && !agentProfileDialog.visible && !fileDiffDialog.visible
+        && !newFileDialog.visible && !modelPickerPopup.visible && !projectFolderDialog.visible
+        && !attachmentFileDialog.visible && !commandPalette.visible && !chatHistoryPanel.renameSessionId
+        && !window.terminalWindowOpen && !window.chatWindowOpen
+    property Item historyReturnFocus: null
+    property bool temporaryHistory: false
+
+    function openHistorySearch() {
+        if (forgePage.finding) forgePage.closeFind(true)
+        if (!chatHistoryPanel.searching) {
+            historyReturnFocus = activeFocusItem
+            temporaryHistory = !chatHistoryVisible
+        }
+        chatHistoryVisible = true
+        chatHistoryPanel.focusSearch()
+    }
+
+    function finishHistorySearch(restoreFocus) {
+        const previous = historyReturnFocus
+        historyReturnFocus = null
+        if (temporaryHistory) chatHistoryVisible = false
+        temporaryHistory = false
+        if (!restoreFocus) return
+        if (previous && previous.visible && previous.enabled)
+            previous.forceActiveFocus(Qt.ShortcutFocusReason)
+        else if (taskComposer.visible)
+            taskComposer.inputField.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
     property Item navigationHoverTarget: null
     property string navigationHoverText: ""
     property string adaptiveWorkspaceIntent: "general"
@@ -397,6 +426,7 @@ ApplicationWindow {
         : organismState === "completed" ? themeTokens.mint
         : organismState === "dormant" ? themeTokens.ink4
         : themeTokens.primary
+    readonly property color coreAccent: organismAccent
     readonly property color organismSecondary: organismState === "attention" ? themeTokens.amber
         : organismState === "executing" ? themeTokens.aqua
         : organismState === "exploring" ? themeTokens.lilac
@@ -528,7 +558,7 @@ ApplicationWindow {
         }
     }
     function setJubileeVisualSettings(values) {
-        jubileeVisualSettings = Object.assign({}, JubileeReference.defaults, values || ({}))
+        jubileeVisualSettings = JubileeReference.sanitizeVisual(values)
         visualSettingsSaveTimer.restart()
     }
     function workspaceIntentLabel(intent) {
@@ -587,6 +617,8 @@ ApplicationWindow {
         adaptiveWorkspaceIntent = "general"
     }
     function suggestAdaptiveWorkspace(text) {
+        // Do not collapse the focused rail for a delayed draft suggestion.
+        if (chatHistoryPanel.searching || chatHistoryPanel.renameSessionId || forgePage.finding) return
         if (activePage !== "forge" || !String(text || "").trim())
             return
         const intent = bridge.classifyWorkspaceIntent(text)
@@ -1207,6 +1239,7 @@ ApplicationWindow {
     function runCommand(command) {
         commandPalette.close()
         if (command === "newChat") {
+            if (bridge.running || chatHistoryPanel.staged) return
             bridge.newChat()
             navigateTo("forge", true)
         } else if (command === "focusTask") {
@@ -1309,6 +1342,16 @@ ApplicationWindow {
         onActivated: commandPalette.open()
     }
     Shortcut {
+        sequence: "Ctrl+H"
+        enabled: window.chatShortcutAllowed
+        onActivated: window.openHistorySearch()
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: window.chatShortcutAllowed && forgePage.canFind
+        onActivated: forgePage.openFind()
+    }
+    Shortcut {
         sequence: "Ctrl+L"
         enabled: !goalHistoryDialog.visible && !keyboardHelpPopup.visible
         onActivated: window.navigateTo("forge")
@@ -1330,7 +1373,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+N"
-        enabled: !bridge.running && !goalHistoryDialog.visible && !keyboardHelpPopup.visible
+        enabled: !bridge.running && !chatHistoryPanel.staged && window.chatShortcutAllowed
         onActivated: {
             bridge.newChat()
             window.navigateTo("forge")
@@ -1411,9 +1454,9 @@ ApplicationWindow {
                 Repeater {
                     id: topNavigationItems
                     model: [
-                        { key: "overview", label: "Обзор", labelEn: "Overview", glyph: "\uE80F", shortcut: "Ctrl+1" },
-                        { key: "monitoring", label: "Мониторинг", labelEn: "Monitoring", glyph: "\uE9D9", shortcut: "Ctrl+7" },
-                        { key: "settings", label: "Настройки", labelEn: "Settings", glyph: "\uE713", shortcut: "Ctrl+8" }
+                        { key: "overview", label: "Обзор", labelEn: "Overview", glyph: "\uE80F", fallback: "⌂", shortcut: "Ctrl+1" },
+                        { key: "monitoring", label: "Мониторинг", labelEn: "Monitoring", glyph: "\uE9D9", fallback: "▥", shortcut: "Ctrl+7" },
+                        { key: "settings", label: "Настройки", labelEn: "Settings", glyph: "\uE713", fallback: "⚙", shortcut: "Ctrl+8" }
                     ]
                     delegate: Button {
                         id: topNavigationButton
@@ -1435,7 +1478,7 @@ ApplicationWindow {
                             border.color: navActive ? themeTokens.lineStrong : "transparent"
                         }
                         contentItem: Text {
-                            text: modelData.glyph
+                            text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? modelData.glyph : modelData.fallback
                             color: navActive ? themeTokens.navGlow : themeTokens.railInk2
                             font.family: bridge.iconFontFamily
                             font.pixelSize: Math.round(21 * window.textScale)
@@ -1665,7 +1708,7 @@ ApplicationWindow {
                     Accessible.name: window.tr("Открыть плавающий чат", "Open floating chat")
                     ToolTip.visible: hovered
                     ToolTip.text: window.tr("Чат и задачи · Ctrl+Shift+C", "Chat and tasks · Ctrl+Shift+C")
-                    text: "\uE8BD"
+                    text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? "\uE8BD" : "◉"
                     onClicked: window.toggleChatWindow()
                     Layout.preferredWidth: 30
                     Layout.preferredHeight: 26
@@ -1766,6 +1809,14 @@ ApplicationWindow {
                 densityScale: window.densityScale
                 activePage: window.activePage
                 collapsed: !window.chatHistoryVisible
+                pendingDraft: (!!taskComposer && taskComposer.inputField.length > 0)
+                    || (!!chatFloatingWindow && chatFloatingWindow.inputField.length > 0)
+                onSearchDismissed: window.finishHistorySearch(true)
+                onChatOpened: {
+                    window.finishHistorySearch(false)
+                    window.navigateTo("forge")
+                    forgePage.scrollToLatest()
+                }
                 editorContents: filesPage.editorField.text
                 onChooseProjectRequested: projectFolderDialog.open()
                 onNewChatRequested: {
@@ -1773,7 +1824,10 @@ ApplicationWindow {
                     window.navigateTo("forge")
                 }
                 onNavigateRequested: function(page) { window.navigateTo(page, false) }
-                onCollapseRequested: window.chatHistoryVisible = false
+                onCollapseRequested: {
+                    window.finishHistorySearch(false)
+                    window.chatHistoryVisible = false
+                }
                 onExpandRequested: window.chatHistoryVisible = true
                 onHoverLabelChanged: function(target, label, active) {
                     window.setNavigationHover(target, label, active)
@@ -2293,6 +2347,7 @@ ApplicationWindow {
 
     Popup {
         id: keyboardHelpPopup
+        onOpened: shortcutList.forceActiveFocus(Qt.PopupFocusReason)
         objectName: "keyboardHelpPopup"
         modal: true
         focus: true
@@ -2302,7 +2357,7 @@ ApplicationWindow {
         height: Math.min(window.height * 0.72, 530)
         anchors.centerIn: parent
         Overlay.modal: Rectangle { color: "#2E16181A" }
-        background: Rectangle { radius: 25; color: themeTokens.plate; border.color: themeTokens.rule }
+        background: Rectangle { radius: 25; color: themeTokens.field2; border.color: themeTokens.rule }
         contentItem: ColumnLayout {
             spacing: 10 * window.densityScale
             RowLayout {
@@ -2338,12 +2393,20 @@ ApplicationWindow {
                 font.pixelSize: Math.round(11 * window.textScale)
                 Layout.fillWidth: true
             }
-            ColumnLayout {
+            ListView {
+                id: shortcutList
+                objectName: "keyboardShortcutList"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                activeFocusOnTab: true
+                clip: true
                 spacing: 4 * window.densityScale
-            Repeater {
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AlwaysOn }
                 model: [
                     { key: "Ctrl+1", action: "Обзор", actionEn: "Overview" },
+                    { key: "Ctrl+H", action: "Найти чат по названию", actionEn: "Search chat titles" },
+                    { key: "Ctrl+F", action: "Поиск по загруженным сообщениям чата", actionEn: "Find in loaded chat messages" },
                     { key: "Ctrl+2", action: "Чат · история диалогов", actionEn: "Chat · conversation history" },
                     { key: "Ctrl+3", action: "Explore · глубокое исследование", actionEn: "Explore · deep research" },
                     { key: "Ctrl+4", action: "Orchestrate · ход запуска", actionEn: "Orchestrate · run timeline" },
@@ -2363,12 +2426,12 @@ ApplicationWindow {
                 ]
                 delegate: RowLayout {
                     required property var modelData
-                    Layout.fillWidth: true
+                    width: shortcutList.width - 14
                     spacing: 12 * window.densityScale
                     Rectangle {
                         radius: 9
                         color: themeTokens.plate
-                        border.color: themeTokens.rule
+                        border.color: parent.ListView.isCurrentItem && shortcutList.activeFocus ? themeTokens.primaryInk : themeTokens.rule
                         Layout.preferredHeight: 27
                         Layout.preferredWidth: keyLabel.implicitWidth + 18
                         Text {
@@ -2383,13 +2446,13 @@ ApplicationWindow {
                     }
                     Text {
                         text: window.lang === "en" ? modelData.actionEn : modelData.action
+                        wrapMode: Text.Wrap
                         color: ink
                         font.family: themeTokens.text
                         font.pixelSize: Math.round(11 * window.textScale)
                         Layout.fillWidth: true
                     }
                 }
-            }
             }
         }
     }

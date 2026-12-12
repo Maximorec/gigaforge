@@ -205,7 +205,12 @@ class GigaClient:
         self._settings = settings or get_settings()
         self._owns_http = http_client is None
         if http_client is None:
-            http_client = httpx.AsyncClient(verify=self._settings.verify)
+            verify = self._settings.verify
+            if isinstance(verify, str):
+                from gigaforge.provider_probe import verified_context
+
+                verify = verified_context(verify)
+            http_client = httpx.AsyncClient(verify=verify)
         self._http = http_client
         self._sleep = sleep_fn or asyncio.sleep
         self._jitter = jitter_fn or (lambda: random.uniform(0, 0.1))

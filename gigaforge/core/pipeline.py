@@ -676,6 +676,7 @@ class TaskPipeline:
         review_strategy: Optional[ReviewStrategy] = None,
         memory: Any = None,
         optimizer: Any = None,
+        allow_web_search: bool = True,
     ) -> None:
         self.config = config or CoreConfig()
         self.client = client
@@ -686,6 +687,7 @@ class TaskPipeline:
         #: or trimming error is telemetry, never a failed run.
         self.memory = memory
         self.optimizer = optimizer
+        self.allow_web_search = allow_web_search
         self.clock: Clock = clock or SystemClock()
         #: Measured system prefixes by run id.  The ReAct runner is built with a
         #: fresh ``TaskState`` and cannot see the pipeline's, so the brief and
@@ -1758,7 +1760,7 @@ class TaskPipeline:
         # every episode burned its whole step budget on "unknown tool" and
         # finished with an empty plan.  The ReAct layer was reachable but inert.
         registry = ToolRegistry()
-        registry.install_defaults(sandbox=sandbox)
+        registry.install_defaults(sandbox=sandbox, include_web_search=self.allow_web_search)
         runner = ReActRunner(
             self.client,
             self.router,
@@ -2890,6 +2892,8 @@ class TaskPipeline:
         honest about returning nothing.  It is constructed per run so its budget
         is the run's, not the process's.
         """
+        if not self.allow_web_search:
+            return None
         try:
             from gigaforge.agents.web_search_tool import WebSearchTool
         except Exception:  # noqa: BLE001 - no search tool is a valid configuration
@@ -5974,6 +5978,7 @@ class TaskPipeline:
             clock=self.clock,
             indexer=None,
             test_runner=child_test_runner,
+            allow_web_search=self.allow_web_search,
         )
         try:
             result = child.run(

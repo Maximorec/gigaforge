@@ -21,7 +21,9 @@ The runner never installs the project, a browser or missing test dependencies.
   catalog with the three core roles. Then run all of `tests/offline`, the
   focused native tests listed in `scripts/check_offline.py`, and every
   `scripts/test_*.js` with Node. Use `--suite python` or `--suite js` to
-  isolate a failure. No npm install is needed.
+  isolate a failure. The native tests include pipeline acceptance checks
+  and synthetic SWE-bench budget, workspace and failure cases. No npm
+  install, Docker daemon or external benchmark dataset is needed.
 - **Provider protocol:** `python -I scripts/check_offline.py --suite protocol`
   runs just the offline provider subset, also included by default. Typer
   invokes the real native runtime for GigaChat `models` and `smoke` with
@@ -31,6 +33,15 @@ The runner never installs the project, a browser or missing test dependencies.
   OpenAI-compatible adapter test checks direct bearer auth, structured
   Cyrillic content, usage and errors. No real credentials, DNS, HTTP server
   or live TLS handshake are required.
+- **Fixture benchmark:** `python -I scripts/check_offline.py --suite bench`
+  reruns the pipeline and budget tests plus `tests/test_bench_artifact.py`,
+  including the real `gigaforge bench --out` command with scripted answers.
+  Use the project runtime environment with `tree-sitter` and
+  `tree-sitter-python` installed. These grammars are **not** in the
+  offline lock, so the complete fixture benchmark is separate from the
+  default gate. It runs tests from trusted, local toy projects. It never
+  requests live model mode and is not an external SWE-bench score. Do not
+  sum case counts across overlapping suites.
 - **Qt:** run the commands below for offscreen component checks
   (`tests/test_*_qml.py`) and the Jubilee canvas tests. This uses the
   software renderer; it does not exercise the Windows launcher or GPU.
@@ -41,8 +52,10 @@ python -m pip check
 python -I scripts/check_offline.py --suite qt
 ```
 
-A nonzero child exit, timeout, empty test run or skipped pytest case fails
-the command. Tests use synthetic inputs, local Git worktrees and SQLite.
+A nonzero child exit, timeout, empty or inconsistent JUnit report,
+unsuccessful or skipped pytest case, or an explicitly selected test module
+with no executed cases fails the command. Tests use synthetic inputs, local
+Git worktrees and SQLite.
 The native subset exercises checkpoint recovery after deliberate subprocess
 exits and uses fakes for provider traffic, including the two
 `test_cli_live_commands` cases. It deliberately avoids the full runtime's
@@ -50,15 +63,33 @@ LangGraph and Chromium startup checks in `tests/conftest.py`. These locks
 cover testing only. They are **not** a production install or a test of
 other Python versions, live inference, model quality or the full suite.
 
+Add `--json` to any suite for a single machine-readable success record on
+stdout, with progress and test output on stderr. On failure the command
+exits nonzero without a success record. For example:
+
+```sh
+python -I scripts/check_offline.py --suite python --json > /tmp/gigaforge-check.json
+```
+
+The `gigaforge.offline.v1` record identifies the suite, interpreter, pytest
+counts by group, and (where exercised) CLI agent count, Node version and
+JavaScript script count. `source_sha256` hashes relative paths and contents
+of the copied inputs before execution, including local source edits. It is
+neither a Git commit nor a dependency lock or proof of provenance.
+
 ## Isolation and maintenance
 
 The runner copies source and UI files into a temporary directory, without
 a Git checkout, local dotenv files or saved traces. Child processes get a
 fresh home and an allowlisted environment. Git is limited to file transport.
-A Python audit hook rejects common DNS, connect and send events and flags
-attempts even if caught. This is a regression guard, not a network sandbox:
-it does not constrain Node, native libraries or children replacing Python's
-startup path. Run only trusted source. No provider keys are needed.
+Before tests, an artificial Python audit event verifies the hook rejects and
+records a connection attempt without creating a socket. The hook rejects
+common DNS, connect and send events and flags attempts even if caught.
+Node runs in permission mode with file reads restricted to the temporary
+source tree; writes and subprocesses are not granted. These are regression
+guards, not a network sandbox: the Python hook cannot constrain Node,
+native libraries or children replacing Python's startup path. Run only
+trusted source. No provider keys are needed.
 
 To refresh either lock, review the matching `.in` against `pyproject.toml`.
 On the reference platform with uv 0.13.13:

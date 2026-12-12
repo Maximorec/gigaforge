@@ -11,7 +11,7 @@ What this replaces, from the reference ``app.py``:
 app.py           GigaClient
 ===============  ==========================================================
 key in source    ``auth_key`` from env, validated at construction
-``verify=False`` ``tls_verify`` config, default ``False`` for current GigaChat API compatibility
+``verify=False`` ``tls_verify`` config, default ``True``; use a verified CA bundle if needed
 no retries       exponential backoff with jitter, ``Retry-After`` aware
 no throttling    token buckets for RPM/TPM, reconciled against real usage
 ``0`` tokens     ``chars / 4`` fallback, flagged ``estimated=True``

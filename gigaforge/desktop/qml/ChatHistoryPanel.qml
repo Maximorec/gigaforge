@@ -14,6 +14,9 @@ Item {
     property string activePage: "forge"
     property bool projectsExpanded: false
     property bool collapsed: false
+    property bool pendingDraft: false
+    readonly property bool searching: historySearch.activeFocus
+    signal searchDismissed()
     property string renameSessionId: ""
     property string renameTitle: ""
     signal chooseProjectRequested()
@@ -37,8 +40,8 @@ Item {
         })
     }
     readonly property bool shortRail: height < 710
-    readonly property bool staged: bridge.attachments.length > 0
-        || bridge.synapseDraftPending || bridge.floatingDraftPending
+    readonly property bool staged: pendingDraft || bridge.attachments.length > 0
+        || bridge.synapseDraftPending === true || bridge.floatingDraftPending === true
     // A refresh may reorder the list. Never open a different conversation just
     // because it moved into the same position while the user was searching.
     property string highlightedId: ""
@@ -594,8 +597,8 @@ Item {
                 Accessible.name: root.tr("Поиск по названиям чатов", "Search chat titles")
                 Accessible.description: root.tr("Найдено: ", "Matches: ") + root.visibleChats.length
                     + (root.highlightedChat ? " · " + root.highlightedChat.title : "")
-                    + root.tr(". Стрелки: выбрать. Enter: открыть. F2: переименовать. Esc: очистить.",
-                              ". Arrows: select. Enter: open. F2: rename. Esc: clear.")
+                    + root.tr(". Стрелки: выбрать. Enter: открыть. F2: переименовать. Esc: очистить или выйти.",
+                              ". Arrows: select. Enter: open. F2: rename. Esc: clear or leave.")
                 selectByMouse: true
                 color: themeTokens.railInk
                 placeholderTextColor: themeTokens.railInk2
@@ -658,9 +661,10 @@ Item {
                     if (inputMethodComposing || event.modifiers !== Qt.NoModifier) return
                     if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
                         root.stepResult(event.key === Qt.Key_Down ? 1 : -1)
-                    else if (event.key === Qt.Key_Escape)
-                        root.resetSearch()
-                    else if (event.key === Qt.Key_F2)
+                    else if (event.key === Qt.Key_Escape) {
+                        if (historySearch.text) root.resetSearch()
+                        else root.searchDismissed()
+                    } else if (event.key === Qt.Key_F2)
                         root.beginChatRename(root.highlightedChat)
                     else
                         return

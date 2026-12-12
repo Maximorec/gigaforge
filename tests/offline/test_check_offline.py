@@ -1,6 +1,7 @@
 """Regression tests for the provider-free gate; no real sockets or credentials."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,11 +28,27 @@ def test_private_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     child = gate.environment(tmp_path)
     assert Path(child["HOME"]) == tmp_path / "home"
+    assert Path(child["PATH"].split(os.pathsep)[0]) == Path(sys.executable).parent
     assert "GIGAFORGE_AUTH_KEY" not in child and "PYTEST_ADDOPTS" not in child
+    before = gate.source_digest(target)
+    (root / ".env").write_text("EXAMPLE=changed")
+    gate.copy_sources(root, tmp_path / "same")
+    assert gate.source_digest(tmp_path / "same") == before
+    (target / "gigaforge/module.py").write_text("ok = False")
+    assert gate.source_digest(target) != before
+
+
+def test_missing_audit_hook_aborts_before_checks(tmp_path, monkeypatch):
+    (tmp_path / "ci").mkdir()
+    (tmp_path / "ci/network_guard.py").write_text("# accidentally disabled")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    with pytest.raises(RuntimeError, match="network guard"):
+        gate.environment(tmp_path)
 
 
 def test_guard_records_swallowed_attempt_without_network(tmp_path):
     child = gate.environment(tmp_path)
+    assert not (tmp_path / "guard/network-attempt").exists()
     script = """
 import sys
 try:
@@ -44,7 +61,9 @@ except RuntimeError:
 
 
 @pytest.mark.parametrize(
-    "names", [[], ["planner", "coder"], ["planner", "coder", "reviewer", "coder"]]
+    "names",
+    [[], ["planner", "coder"]]
+    + [["planner", "coder", "reviewer", invalid] for invalid in ("coder", None, [], "  ")],
 )
 def test_bad_cli_catalog_is_rejected(names):
     raw = json.dumps({"agents": [{"name": name} for name in names]}).encode()
@@ -52,9 +71,30 @@ def test_bad_cli_catalog_is_rejected(names):
         gate.check_catalog(raw)
 
 
-@pytest.mark.parametrize("cases", ["", "<testcase/><testcase><skipped/></testcase>"])
-def test_empty_or_partially_skipped_gate_fails(tmp_path, cases):
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        '<testsuite tests="0"/>',
+        '<testsuite tests="2"><testcase/></testsuite>',
+        '<testsuite tests="1" failures="1"><testcase/></testsuite>',
+        '<testsuite tests="2"><testcase/><testcase><skipped/></testcase></testsuite>',
+        '<testsuite tests="1"><testcase><error/></testcase></testsuite>',
+        '<testsuite tests="1"><testcase><failure/></testcase></testsuite>',
+    ],
+)
+def test_incomplete_or_unsuccessful_gate_fails(tmp_path, fragment):
     report = tmp_path / "report.xml"
-    report.write_text(f"<testsuite>{cases}</testsuite>")
+    report.write_text(fragment)
     with pytest.raises(ValueError):
         gate.check_report(report)
+
+
+def test_each_explicitly_requested_module_must_contribute_cases(tmp_path):
+    report = tmp_path / "report.xml"
+    report.write_text(
+        '<testsuites><testsuite tests="1"><testcase classname="tests.test_a.Suite" name="test_x"/>'
+        "</testsuite></testsuites>"
+    )
+    assert gate.check_report(report, ("--noconftest", "tests/test_a.py")) == 1
+    with pytest.raises(ValueError, match="test_b"):
+        gate.check_report(report, ("tests/test_a.py", "tests/test_b.py"))

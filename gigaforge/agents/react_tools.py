@@ -750,7 +750,7 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return sorted(self._tools.keys())
 
-    def install_defaults(self, *, sandbox: Any) -> None:
+    def install_defaults(self, *, sandbox: Any, include_web_search: bool = True) -> None:
         """Install the built-in repository tools."""
         self._sandbox = sandbox
         self.register(GrepTool())
@@ -779,7 +779,10 @@ class ToolRegistry:
         # the budget, the cache and the honest "unavailable" answer.  Registered
         # here so it is available in every mode that builds a registry, not only
         # in the one path that happened to need it.
-        from gigaforge.agents.web_search_tool import WebSearchTool
+        if include_web_search:
+            from gigaforge.agents.web_search_tool import WebSearchTool
 
-        self.register(WebSearchTool())
+            self.register(WebSearchTool())
+        else:
+            self._tools.pop("web_search", None)
         self.register(FinishTool())

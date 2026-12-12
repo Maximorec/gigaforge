@@ -1610,7 +1610,9 @@ def test_generic_test_setup_uses_repo_requirements_without_astropy_hacks(
 
     def fake_run(command, cwd, timeout=300, *, deadline=None, env=None):
         commands.append(list(command))
-        assert env["PIP_CACHE_DIR"].endswith(".gigaforge-dependency-cache\\pip")
+        cache = tmp_path.parent / ".gigaforge-dependency-cache"
+        assert Path(env["PIP_CACHE_DIR"]) == cache / "pip"
+        assert Path(env["UV_CACHE_DIR"]) == cache / "uv"
         if "-r" in command:
             return 0, "installed"
         return 1, "editable build failed"

@@ -197,6 +197,11 @@ gigaforge report|trace|steps|diff|cost|cache|paths
 gigaforge index|doctor|models|smoke|mcp|bench|providers|agents
 ```
 
+Before testing a provider credential, run `gigaforge smoke --probe` for direct,
+credential-free HTTPS diagnostics. See [Wave 4 provider setup](docs/NEXT_WAVE4.md)
+for CA bundles, safe smoke behavior, and benchmark boundaries.
+
+
 Exit codes are part of the contract: `0` ok · `1` run not accepted · `2` no data ·
 `3` usage/configuration error. `--json` bypasses `rich` so it stays pipe-safe.
 

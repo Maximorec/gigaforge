@@ -108,3 +108,21 @@ def test_cli_auth_failure_does_not_print_provider_body_or_suggest_insecure_tls(m
     assert "HTTP 401" in result.output and "GIGAFORGE_CA_CERT" in result.output
     assert "credential-from-upstream-body" not in result.output
     assert "GIGAFORGE_TLS_VERIFY_OFF" not in result.output
+
+
+def test_async_client_uses_verified_context_with_explicit_bundle(settings_env, monkeypatch):
+    import ssl
+
+    from certifi import where
+
+    from gigaforge.client.giga_client import GigaClient
+
+    settings_env.setenv("GIGAFORGE_CA_CERT", where())
+    settings_env.setenv("GIGAFORGE_TLS_VERIFY_OFF", "1")
+    supplied = []
+    monkeypatch.setattr("httpx.AsyncClient", lambda **kw: supplied.append(kw) or object())
+    GigaClient(token_provider=object(), ratelimiter=object(), settings=get_settings())
+    context = supplied[0]["verify"]
+    assert isinstance(context, ssl.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert context.get_ca_certs()

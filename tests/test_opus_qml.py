@@ -30,17 +30,24 @@ ApplicationWindow {{ width:1024; height:740; visible:true; property string lang:
     dock.setProperty('visible',False);window.deleteLater();_APP.processEvents()
 
 
-def test_opus_wiring_and_shortcuts_static():
+def test_simplified_shell_does_not_expose_unwired_opus():
+    """The simplified shell does not supply the Opus backend or draft handoff."""
     import re
     from collections import Counter
-    desktop=Path(__file__).parents[1]/'gigaforge/desktop'
-    main=(desktop/'qml/Main.qml').read_text();dock=(desktop/'qml/OpusDock.qml').read_text();bridge=(desktop/'qml_bridge.py').read_text();synapse=(desktop/'qml/SynapseDock.qml').read_text()
-    assert 'OpusDock { id: opusDock; host: window }' in main
-    assert '|| opusDock.visible' in main and 'opusDock.close()' in main
-    assert 'command === "opusBoard"' in main and 'id: "opusBoard"' in main
-    assert 'host.openOpus()' in synapse and 'host.stageOpusDraft' in dock
-    for slot in ('opusList','opusApply','opusCompare','opusPrepare','opusSaveWorkflow'):
-        assert re.search(r'def '+slot+r'\(',bridge) and 'bridge.'+slot+'(' in dock
-    counts=Counter(re.findall(r'sequence:\s*"([^"]+)"',main))
-    assert all(v==1 for v in counts.values())
-    assert counts['Ctrl+Shift+O']==counts['Ctrl+Shift+J']==counts['Ctrl+Shift+T']==1
+
+    desktop = Path(__file__).parents[1] / "gigaforge/desktop"
+    main = (desktop / "qml/Main.qml").read_text()
+    bridge = (desktop / "qml_bridge.py").read_text()
+    mount = re.search(r"\bOpusDock\s*\{", main)
+    slots = ("opusList", "opusApply", "opusCompare", "opusPrepare", "opusSaveWorkflow")
+    if mount:
+        assert all(re.search(rf"def {name}\(", bridge) for name in slots)
+        assert "stageOpusDraft" in main
+    else:
+        assert 'id: "opusBoard"' not in main
+        assert 'command === "opusBoard"' not in main
+        assert 'sequence: "Ctrl+Shift+O"' not in main
+
+    counts = Counter(re.findall(r'sequence:\s*"([^"]+)"', main))
+    assert all(v == 1 for v in counts.values())
+    assert counts["Ctrl+Shift+J"] == 1

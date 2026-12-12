@@ -208,3 +208,98 @@ def test_compatible_provider_rejects_bad_responses_without_counting_usage(mock_h
         with pytest.raises(error):
             client.complete([{"role": "user", "content": "ping"}])
         assert (client.calls, client.usage_in, client.usage_out) == (1, 0, 0)
+
+
+def test_keyless_probe_ignores_dev_tls_off_and_never_authenticates(monkeypatch, tmp_path):
+    import ssl
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIGAFORGE_AUTH_KEY", "synthetic-secret")
+    monkeypatch.setenv("GIGAFORGE_TLS_VERIFY_OFF", "1")
+    monkeypatch.setenv("GIGAFORGE_AUTH_URL", "https://auth.invalid/oauth")
+    monkeypatch.setenv("GIGAFORGE_BASE_URL", "https://api.invalid/v1")
+    monkeypatch.delenv("GIGAFORGE_CA_CERT", raising=False)
+    calls = []
+
+    def respond(request):
+        assert request.method == "HEAD"
+        assert not {"authorization", "proxy-authorization", "cookie"} & set(request.headers)
+        calls.append(str(request.url))
+        if request.url.host == "auth.invalid":
+            # Never follow this redirect, accept its cookies, or display its target.
+            return httpx.Response(302, headers={"location": "https://other.invalid/private",
+                                                "set-cookie": "trace=synthetic-secret"})
+        return httpx.Response(401, content=b"synthetic-secret")
+
+    init = httpx.Client.__init__
+
+    def guarded_init(self, *args, **kwargs):
+        assert kwargs["verify"].verify_mode == ssl.CERT_REQUIRED
+        assert kwargs["verify"].check_hostname
+        assert kwargs["trust_env"] is kwargs["follow_redirects"] is False
+        init(self, *args, **kwargs, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr(httpx.Client, "__init__", guarded_init)
+    get_settings.cache_clear()
+    try:
+        probe = CliRunner().invoke(app, ["smoke", "--probe"])
+        blocked = CliRunner().invoke(app, ["smoke"])
+    finally:
+        get_settings.cache_clear()
+
+    assert calls == ["https://auth.invalid/oauth", "https://api.invalid/v1/models"]
+    assert probe.exit_code == 1
+    assert "redirect not followed (HTTP 302)" in probe.output
+    assert "models: reachable (HTTP 401)" in probe.output
+    assert "synthetic-secret" not in probe.output and "other.invalid" not in probe.output
+    assert blocked.exit_code == 3 and "requires certificate verification" in blocked.output
+
+
+@pytest.mark.parametrize("bad_url", [
+    "http://auth.invalid/oauth",
+    "https://user:synthetic-secret@auth.invalid/oauth",
+    "https://auth.invalid/oauth?secret=synthetic-secret",
+    "https://auth.invalid:99999/oauth",
+])
+def test_probe_rejects_bad_endpoint_before_io(monkeypatch, bad_url):
+    monkeypatch.setenv("GIGAFORGE_AUTH_URL", bad_url)
+    monkeypatch.setattr(httpx.Client, "__init__", lambda *a, **k: pytest.fail("unexpected client"))
+    get_settings.cache_clear()
+    try:
+        probe = CliRunner().invoke(app, ["smoke", "--probe"])
+        live = CliRunner().invoke(app, ["smoke"])
+    finally:
+        get_settings.cache_clear()
+
+    assert probe.exit_code == 1 and "invalid HTTPS endpoint" in probe.output
+    assert live.exit_code == 3 and "config error" in live.output
+    assert "synthetic-secret" not in (live.output + probe.output)
+
+
+def test_typed_certificate_error_is_distinct_from_upstream_failure(monkeypatch):
+    import ssl
+
+    def respond(request):
+        if request.url.host == "auth.invalid":
+            try:
+                raise ssl.SSLCertVerificationError("local-path-and-synthetic-secret")
+            except ssl.SSLCertVerificationError as exc:
+                raise httpx.ConnectError("synthetic-secret", request=request) from exc
+        return httpx.Response(503, content=b"synthetic-secret")
+
+    init = httpx.Client.__init__
+    monkeypatch.setattr(httpx.Client, "__init__", lambda self, *a, **k: init(
+        self, *a, **k, transport=httpx.MockTransport(respond)))
+    monkeypatch.setenv("GIGAFORGE_AUTH_URL", "https://auth.invalid/oauth")
+    monkeypatch.setenv("GIGAFORGE_BASE_URL", "https://api.invalid/v1")
+    monkeypatch.delenv("GIGAFORGE_CA_CERT", raising=False)
+    get_settings.cache_clear()
+    try:
+        result = CliRunner().invoke(app, ["smoke", "--probe"])
+    finally:
+        get_settings.cache_clear()
+
+    assert result.exit_code == 1
+    assert "OAuth: certificate verification failed" in result.output
+    assert "models: upstream unavailable (HTTP 503)" in result.output
+    assert "GIGAFORGE_CA_CERT" in result.output and "synthetic-secret" not in result.output
