@@ -29,7 +29,7 @@ def fixture(root: Path) -> dict:
     header = "def calculateInvoiceTotals():\n"
     text = header + f"    return {DOCUMENT.strip()!r}\n"
     target = root / "invoice.py"
-    target.write_text(text, encoding="utf-8")
+    target.write_bytes(text.encode("utf-8"))
     digest = hashlib.sha256(target.read_bytes())
     for i in range(64):
         noise = "".join(

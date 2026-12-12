@@ -5,6 +5,8 @@ Item {
     id: root
 
     property real energy: 0.14
+    property real visualEmphasis: 1.0
+    opacity: Math.max(0.65, Math.min(1, visualEmphasis))
     property bool active: true
     property bool motionEnabled: true
     property string organismState: "awake"
@@ -20,6 +22,10 @@ Item {
         ? (motionEnabled && active ? Window.window.jubileeFieldPhase : 0) : localPhase
     readonly property bool animateCore: motionEnabled && active && visible
         && (!Window.window || Window.window.active)
+
+    Behavior on visualEmphasis {
+        NumberAnimation { duration: root.animateCore ? 350 : 0; easing.type: Easing.OutCubic }
+    }
 
     readonly property real boundedEnergy: Math.max(0, Math.min(1, energy))
     readonly property int orbitDuration: organismState === "attention" ? 5200

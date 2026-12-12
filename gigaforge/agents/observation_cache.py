@@ -28,7 +28,10 @@ _IN_OBSERVATION = ContextVar("gigaforge_in_observation", default=False)
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:
     """Transient change detector only; a cache hit still requires the content digest."""
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    # Windows path-stat and fd-stat expose different ctime semantics. Content
+    # digests still detect same-size edits with a restored mtime.
+    return identity if os.name == "nt" else (*identity, info.st_ctime_ns)
 
 
 def _is_link(info: os.stat_result) -> bool:

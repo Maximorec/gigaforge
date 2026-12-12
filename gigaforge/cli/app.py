@@ -919,9 +919,9 @@ def smoke(verbose: Annotated[bool, typer.Option("--verbose", "-v")] = False) -> 
         typer.echo(f"[3/3] chat ok: {res.content!r} usage={res.usage}")
     except AuthError as e:
         typer.echo(
-            f"auth error: {e}\n"
-            "hint: if hitting a TLS trust issue with the Sber corp CA, try "
-            "GIGAFORGE_TLS_VERIFY_OFF=1 (dev/test only — disables TLS verification).",
+            f"auth error: HTTP {e.status if getattr(e, 'status', None) else 401} authentication failed\n"
+            "hint: HTTP 401: check GIGAFORGE_AUTH_KEY and GIGAFORGE_AUTH_URL. "
+            "If TLS trust fails, set GIGAFORGE_CA_CERT to a verified provider CA bundle.",
             err=True,
         )
         raise typer.Exit(3) from e

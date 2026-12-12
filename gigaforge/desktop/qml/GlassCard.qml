@@ -8,6 +8,7 @@ Rectangle {
     property bool flat: false
     property bool dark: false
     property bool glass: false
+    property string materialRole: "neutral"
     property color glassTint: themeTokens.light ? "#B8DFF0E5" : "#CC0B251B"
     property color surface: "transparent"
     property color accent: "transparent"

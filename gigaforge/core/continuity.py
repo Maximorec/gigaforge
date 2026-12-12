@@ -68,7 +68,9 @@ def _regular_digest(path: Path, limit: int) -> tuple[str, int, int]:
     if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
         raise ValueError("unsupported file or snapshot byte limit")
     def key(s):
-        return (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        identity = (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns)
+        # Windows path-stat and fd-stat expose different ctime semantics.
+        return identity if os.name == "nt" else (*identity, s.st_ctime_ns)
     h = hashlib.sha256()
     count = 0
     with path.open("rb") as f:

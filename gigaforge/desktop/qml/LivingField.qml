@@ -32,6 +32,8 @@ Item {
     property real memoryGlow: 0
     property real previousEnergyLevel: 0
     property var sceneTargets: ({})
+    property var sceneRectCache: ({})
+    property int sceneRectPass: 0
     property var interactions: []
     // Only immutable centerline geometry is cached, never animated force or phase.
     property var routeGeometryCache: ({})
@@ -146,13 +148,20 @@ Item {
         gpuMaskCanvas.requestPaint()
     }
 
+    function beginSceneRectPass() {
+        sceneRectPass++
+        sceneRectCache = ({})
+    }
+
     function sceneRect(name) {
+        if (sceneRectCache[name])
+            return sceneRectCache[name]
         const item = sceneTargets[name]
         if (!item || !item.visible || item.width <= 0 || item.height <= 0)
             return null
         const topLeft = item.mapToItem(canvasField, 0, 0)
         const bottomRight = item.mapToItem(canvasField, item.width, item.height)
-        return {
+        const rect = {
             x: topLeft.x,
             y: topLeft.y,
             width: bottomRight.x - topLeft.x,
@@ -162,6 +171,8 @@ Item {
             centerX: (topLeft.x + bottomRight.x) * 0.5,
             centerY: (topLeft.y + bottomRight.y) * 0.5
         }
+        sceneRectCache[name] = rect
+        return rect
     }
 
     function drawRoundedMaskRect(ctx, rect, radius) {
