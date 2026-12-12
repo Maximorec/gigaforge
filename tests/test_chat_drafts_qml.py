@@ -107,6 +107,27 @@ def _launch():
             # Opening refreshes the ListView; allow old delegates to retire.
             QTest.qWait(45)
             assert bridge.activeSessionId == name and main.hasActiveFocus()
+            assert history(name).property("modelData")["active"]
+
+        # A periodic snapshot refresh must not replace the focused rename
+        # delegate, reset the cursor or commit text before explicit Enter.
+        updates = []
+        item("chatHistoryPanel").visibleChatsChanged.connect(lambda: updates.append(True))
+        history("plans").forceActiveFocus()
+        key(Qt.Key_F2)
+        editor = window.activeFocusItem()
+        assert editor.objectName() == "renameChatTitleField"
+        enter("Новый план на декабрь")
+        editor.setProperty("cursorPosition", 5)
+        bridge.refresh()
+        bridge._refresh_chat_sessions()
+        app.processEvents()
+        assert not updates
+        assert window.activeFocusItem() is editor and editor.property("cursorPosition") == 5
+        assert history("plans").property("modelData")["title"] == "План на декабрь"
+        key(Qt.Key_Return)
+        assert history("plans").property("modelData")["title"] == "Новый план на декабрь"
+        assert len(updates) == 1
 
         main = item("taskComposer")
         floating = item("floatingChatComposer")

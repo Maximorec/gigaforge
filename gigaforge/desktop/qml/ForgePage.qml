@@ -445,11 +445,23 @@ Item {
                     const item = itemAtIndex(findBar.hit.row)
                     if (item) item.centerSelection()
                 }
+                function alignLatest() {
+                    if (visible && count && followTail && !root.finding && !moving && !atYEnd)
+                        positionViewAtEnd()
+                }
                 onWidthChanged: if (root.finding) Qt.callLater(transcript.revealMatch)
-                onHeightChanged: if (root.finding) Qt.callLater(transcript.revealMatch)
+                onHeightChanged: {
+                    if (root.finding) Qt.callLater(transcript.revealMatch)
+                    else if (followTail) Qt.callLater(transcript.alignLatest)
+                }
+                onContentHeightChanged: if (followTail) Qt.callLater(transcript.alignLatest)
+                onMovementStarted: followTail = false
                 onMovementEnded: followTail = !root.finding && atYEnd
                 onCountChanged: if (followTail) root.scrollToLatest()
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    onPressedChanged: transcript.followTail = !pressed && !root.finding && transcript.atYEnd
+                }
                 delegate: Item {
                     id: messageRow
                     required property var modelData
@@ -457,7 +469,7 @@ Item {
                     readonly property bool isMatch: !!findBar.hit && findBar.hit.row === index
 
                     function centerSelection() {
-                        const editor = selectedBody.item
+                        const editor = messageBubble.item && messageBubble.item.matchEditor
                         if (!isMatch || !editor) return
                         editor.select(findBar.hit.start, findBar.hit.end)
                         const glyph = editor.positionToRectangle(findBar.hit.start)
@@ -471,10 +483,7 @@ Item {
                         && (modelData.singleAction === true
                             || root.host.expandedToolGroups[String(modelData.groupId)] === true)
                     property var eventData: modelData.data || ({})
-                    property var sources: eventData.sources || []
                     property var metrics: eventData.metrics || ({})
-                    property string firstAttachmentName: (eventData.attachments || []).length > 0
-                        ? String(eventData.attachments[0].name || "") : ""
                     width: transcript.width
                     height: toolGroup
                         ? actionContent.height + 6 : messageBubble.height + 6
@@ -485,158 +494,17 @@ Item {
                             easing.type: Easing.OutCubic
                         }
                     }
-                    Rectangle {
+                    Loader {
                         id: messageBubble
-                        visible: !messageRow.toolGroup
-                        x: messageRow.fromUser ? messageRow.width - width : 0
-                        y: messageRow.fromUser ? 4 : 0
-                        width: messageRow.fromUser
-                            ? Math.min(messageRow.width * 0.76, Math.max(
-                                180, bodyText.implicitWidth + 28,
-                                messageRow.firstAttachmentName.length * 6.2 + 48
-                            ))
-                            : Math.min(messageRow.width * 0.94, 900)
-                        height: messageColumn.implicitHeight + (messageRow.fromUser ? 26 : 2)
-                        radius: messageRow.fromUser ? 20 : 0
-                        color: messageRow.fromUser ? themeTokens.emberTint : "transparent"
-                        gradient: messageRow.fromUser ? userMessageGradient : null
-                        border.color: messageRow.fromUser ? themeTokens.lineStrong : "transparent"
-                        Gradient {
-                            id: userMessageGradient
-                            GradientStop { position: 0.0; color: themeTokens.aquaTint }
-                            GradientStop { position: 1.0; color: themeTokens.mintTint }
-                        }
-                        ColumnLayout {
-                            id: messageColumn
-                            anchors.fill: parent
-                            anchors.margins: messageRow.fromUser ? 13 : 0
-                            spacing: 5 * root.host.densityScale
-                            Text {
-                                font.family: themeTokens.text
-                                visible: messageRow.fromUser || modelData.kind === "error"
-                                text: messageRow.fromUser
-                                    ? root.host.tr("Вы", "You") : root.host.tr("Ошибка", "Error")
-                                color: modelData.kind === "error" ? themeTokens.fail : themeTokens.ember
-                                font.pixelSize: Math.round(9 * root.host.textScale)
-                                font.bold: messageRow.fromUser || modelData.kind === "error"
-                                Layout.fillWidth: true
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                visible: modelData.kind === "say"
-                                text: "GigaForge"
-                                color: themeTokens.ink3
-                                font.family: themeTokens.text
-                                font.pixelSize: Math.round(8.5 * root.host.textScale)
-                                font.letterSpacing: 0.25
-                                Layout.fillWidth: true
-                            }
-                            Text {
-                                id: bodyText
-                                font.family: themeTokens.text
-                                visible: !messageRow.isMatch && !!modelData.text
-                                         && modelData.kind !== "snapshot"
-                                         && modelData.kind !== "step"
-                                         && modelData.kind !== "tool"
-                                         && modelData.kind !== "toolGroup"
-                                text: String(modelData.text || "")
-                                color: modelData.kind === "error" ? themeTokens.fail
-                                     : messageRow.fromUser ? ink : inkSoft
-                                font.pixelSize: Math.round((bridge.mode === "chat" ? 12.5
-                                    : messageRow.fromUser ? 11.5 : 11) * root.host.textScale)
-                                font.bold: messageRow.fromUser
-                                wrapMode: Text.Wrap
-                                textFormat: Text.PlainText
-                                Layout.fillWidth: true
-                            }
-                            // Bind only the active match to a selectable plain-text
-                            // document. Do not mark up or modify the original message.
-                            Loader {
-                                id: selectedBody
-                                active: messageRow.isMatch
-                                visible: active
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                onLoaded: if (findBar.hit) item.select(findBar.hit.start, findBar.hit.end)
-                                sourceComponent: TextEdit {
-                                    objectName: "transcriptMatchText"
-                                    readOnly: true
-                                    activeFocusOnPress: false
-                                    activeFocusOnTab: false
-                                    persistentSelection: true
-                                    textFormat: TextEdit.PlainText
-                                    wrapMode: TextEdit.Wrap
-                                    text: bodyText.text
-                                    font: bodyText.font
-                                    color: bodyText.color
-                                    selectionColor: themeTokens.primaryInk
-                                    selectedTextColor: themeTokens.actionInk
-                                }
-                            }
-                            Flow {
-                                id: sentAttachmentsFlow
-                                visible: messageRow.fromUser && (messageRow.eventData.attachments || []).length > 0
-                                Layout.fillWidth: true
-                                spacing: 4 * root.host.densityScale
-                                Repeater {
-                                    model: messageRow.eventData.attachments || []
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        property string attachmentName: String(modelData.name || "")
-                                        width: Math.min(
-                                            220 * root.host.densityScale,
-                                            Math.max(92 * root.host.densityScale,
-                                                sentAttachmentName.implicitWidth + 34 * root.host.densityScale)
-                                        )
-                                        height: 23 * root.host.densityScale
-                                        radius: themeTokens.radiusPill
-                                        color: themeTokens.surface2
-                                        border.color: themeTokens.lineSoft
-                                        Accessible.name: root.host.tr("Прикреплённый файл: ", "Attached file: ")
-                                            + attachmentName
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 7 * root.host.densityScale
-                                            anchors.rightMargin: 7 * root.host.densityScale
-                                            spacing: 5 * root.host.densityScale
-                                            FileTypeIcon {
-                                                path: sentAttachmentRow.attachmentName
-                                                size: Math.round(15 * root.host.densityScale)
-                                            }
-                                            Text {
-                                                id: sentAttachmentName
-                                                text: sentAttachmentRow.attachmentName
-                                                color: themeTokens.ink2
-                                                font.family: themeTokens.mono
-                                                font.pixelSize: Math.round(8 * root.host.textScale)
-                                                elide: Text.ElideMiddle
-                                                Layout.fillWidth: true
-                                            }
-                                        }
-                                        id: sentAttachmentRow
-                                    }
-                                }
-                            }
-                            TaskResultCard {
-                                visible: root.host.isTaskReport(messageRow.eventData)
-                                Layout.fillWidth: true
-                                host: root.host
-                                reportData: messageRow.eventData
-                                reportId: String(messageRow.modelData.reportId || "")
-                            }
-                            Flow {
-                                visible: messageRow.sources.length > 0
-                                Layout.fillWidth: true
-                                spacing: 5 * root.host.densityScale
-                                Repeater {
-                                    model: messageRow.sources
-                                    delegate: SourceChip {
-                                        required property var modelData
-                                        host: root.host
-                                        sourceData: modelData
-                                    }
-                                }
-                            }
+                        active: !messageRow.toolGroup
+                        width: Math.max(0, messageRow.width - 12) // reserve the scrollbar
+                        sourceComponent: TranscriptMessage {
+                            host: root.host
+                            tokens: themeTokens
+                            message: messageRow.modelData
+                            userMessage: messageRow.fromUser
+                            match: messageRow.isMatch ? findBar.hit : null
+                            viewport: transcript
                         }
                     }
                     Item {

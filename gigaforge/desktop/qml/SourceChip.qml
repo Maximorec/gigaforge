@@ -26,9 +26,22 @@ Button {
     padding: 6 * host.densityScale
     Accessible.name: sourceTitle + " · " + sourceDomain
     Accessible.description: sourceSnippet
-    ToolTip.visible: hovered && (sourceSnippet.length > 0 || sourceUrl.length > 0)
-    ToolTip.text: sourceSnippet.length > 0 ? sourceSnippet + "\n" + sourceUrl : sourceUrl
-    ToolTip.delay: 420
+    ToolTip {
+        id: preview
+        visible: root.hovered && (root.sourceSnippet.length > 0 || root.sourceUrl.length > 0)
+        delay: 420
+        text: root.sourceSnippet.length > 0 ? root.sourceSnippet + "\n" + root.sourceUrl : root.sourceUrl
+        contentItem: Text {
+            text: preview.text
+            textFormat: Text.PlainText
+            color: preview.palette.toolTipText
+            font: preview.font
+            wrapMode: Text.Wrap
+            maximumLineCount: 6
+            elide: Text.ElideRight
+        }
+        width: Math.min(420, implicitWidth)
+    }
 
     onClicked: {
         if (sourceUrl.toLowerCase().indexOf("https://") === 0
@@ -76,6 +89,7 @@ Button {
             Layout.fillWidth: true
             Text {
                 text: root.sourceTitle
+                textFormat: Text.PlainText
                 color: themeTokens.ink2
                 font.family: themeTokens.text
                 font.pixelSize: Math.round(8.5 * host.textScale)
@@ -85,6 +99,7 @@ Button {
             }
             Text {
                 text: root.sourceDomain
+                textFormat: Text.PlainText
                 color: themeTokens.ink4
                 font.family: themeTokens.mono
                 font.pixelSize: Math.round(7 * host.textScale)

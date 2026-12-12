@@ -18,12 +18,13 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     // Anchor the input, not the result list. Short searches and empty states
     // collapse below the input without moving it under the pointer.
-    readonly property real heightLimit: Math.min(host.height * 0.74, 628)
+    readonly property int heightLimit: Math.min(Math.round(host.height * 0.77), 652)
     x: Math.round((host.width - width) / 2)
     y: Math.round((host.height - heightLimit) / 2)
-    width: Math.min(host.width * 0.65, 760)
+    width: Math.min(Math.round(host.width * 0.72), 808)
     height: Math.min(heightLimit, 2 * padding + header.height + filters.height
-        + 4 * contentItem.spacing + 1 + status.implicitHeight + Math.max(72, Math.ceil(list.contentHeight)))
+        + 4 * contentItem.spacing + 1 + footer.implicitHeight
+        + Math.max(rows.length ? 72 : 88, Math.ceil(list.contentHeight)))
     padding: 16
     Overlay.modal: Rectangle { color: "#92041118" }
     background: Rectangle {
@@ -68,11 +69,13 @@ Popup {
             [], [], bridge.running, host.lang,
             {page: host.activePage, running: bridge.running, staged: staged, dirty: dirty, openPath: bridge.openPath})
         // Even reopening the current chat would reload its transcript.
-        if (bridge.running)
+        if (bridge.running || staged)
             entries.forEach(row => { if (row.kind === "chat") row.disabled = true })
         return entries
     }
-    readonly property var results: Genius.search(catalog, query.text, 60, scopes.map(scope => scope.key))
+    readonly property var scopeKeys: scopes.map(scope => scope.key)
+    readonly property var results: Genius.search(catalog, query.text, 60, scopeKeys)
+    readonly property int scopeIndex: scopeKeys.indexOf(results.scope)
     readonly property var rows: results.rows
     // Keep an explicit selection by identity across refreshes. If it disappears
     // Enter must not activate a different item at that same list position.
@@ -91,13 +94,17 @@ Popup {
     readonly property int selectedIndex: rows.findIndex(row => row.id === selectedId && !row.disabled)
     readonly property var selected: rows[selectedIndex] || null
     property string failure: ""
-    readonly property string instructions: host.tr(
-        "↑ ↓  Выбрать     Enter  Открыть     Esc  Закрыть",
-        "↑ ↓  Select     Enter  Open     Esc  Close")
+    readonly property bool showKinds: results.scope === "all" && query.text.trim().length > 0
+    readonly property bool noSelection: rows.length > 0 && !selected
+    readonly property string scopeHint: host.tr("Ctrl+Tab  Фильтры", "Ctrl+Tab  Filters")
+
+    function isPage(row) {
+        return row.kind === "command" && /^Ctrl\+[1-8]$/.test(row.detail)
+    }
 
     function kindLabel(row) {
         const kind = row.kind
-        if (kind === "command" && /^Ctrl\+[1-8]$/.test(row.detail)) return host.tr("Раздел", "Page")
+        if (isPage(row)) return host.tr("Раздел", "Page")
         if (kind === "file") return host.tr("Файл", "File")
         if (kind === "chat") return host.tr("Чат", "Chat")
         if (kind === "agent") return host.tr("Роль", "Role")
@@ -108,9 +115,15 @@ Popup {
         if (row.disabled) {
             if (row.kind === "file")
                 return row.detail + host.tr("   ·   Сначала сохраните правки", "   ·   Save your edits first")
-            return bridge.running
-                ? host.tr("Дождитесь завершения задачи.", "Wait for the task to finish.")
-                : host.tr("Сначала сохраните черновики и уберите вложения.", "Save drafts and remove attachments first.")
+            if (row.kind === "command" && row.value === "chatGraph")
+                return host.tr("Доступно в разделе «Чат» в режиме чата.", "Available on the Chat page in chat mode.")
+            if (bridge.running)
+                return host.tr("Дождитесь завершения задачи.", "Wait for the task to finish.")
+            if (bridge.attachments.length)
+                return host.tr("Сначала уберите вложения.", "Remove attachments first.")
+            if (bridge.credentialBusy)
+                return host.tr("Дождитесь завершения подключения.", "Wait for the connection to finish.")
+            return host.tr("Завершите ввод или уберите черновик задачи.", "Finish editing or clear the task draft.")
         }
         if (row.kind === "command") return ""
         if (row.kind === "chat")
@@ -120,16 +133,35 @@ Popup {
     }
 
     function setScope(prefix) {
-        const input = query.text.replace(/^\s*[>/@#]\s*/, "")
-        query.text = prefix + input
+        // Keep the original spelling, not Genius.parse's case-folded search.
+        // A leading backslash is a file prefix too (Windows paths). Going back
+        // to All must not accidentally apply a second prefix (e.g. //src).
+        const marker = prefix ? /^\s*[>\\/@#]\s*/ : /^(?:\s*[>\\/@#])+\s*/
+        query.text = prefix + query.text.replace(marker, "")
         query.cursorPosition = query.length
         query.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
+
+    function cycleScope(step) {
+        setScope(scopes[(scopeIndex + step + scopes.length) % scopes.length].prefix)
     }
 
     function move(step) {
         failure = ""
         const next = Genius.nextEnabled(rows, selectedIndex, step)
         selectedId = next < 0 ? "" : rows[next].id
+    }
+
+    function movePage(step) {
+        if (selectedIndex < 0) { move(step); return }
+        // A page is approximately one viewport. Unlike the arrow keys,
+        // PgUp / PgDn stop at either end, even with disabled rows at the tail.
+        const size = Math.max(1, Math.floor(list.height * rows.length / Math.max(1, list.contentHeight)))
+        let next = Math.max(0, Math.min(rows.length - 1, selectedIndex + step * size))
+        while (next !== selectedIndex && rows[next].disabled) next -= step
+        failure = ""
+        if (next === selectedIndex) reveal()
+        else selectedId = rows[next].id
     }
 
     function reveal() {
@@ -143,11 +175,36 @@ Popup {
     }
 
     onSelectedIndexChanged: Qt.callLater(root.reveal)
-    onClosed: query.clear()
+    onClosed: {
+        feedback.stop()
+        query.text = ""
+    }
     onOpened: {
         failure = ""
         query.forceActiveFocus(Qt.PopupFocusReason)
         list.positionViewAtBeginning()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Tab"
+        enabled: root.opened && !query.inputMethodComposing
+        onActivated: root.cycleScope(1)
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Tab"
+        enabled: root.opened && !query.inputMethodComposing
+        onActivated: root.cycleScope(-1)
+    }
+
+    // Focus stays in the input while arrows change the highlighted result.
+    // Announce the final row, not every intermediate keystroke.
+    Timer {
+        id: feedback
+        interval: 250
+        onTriggered: {
+            if (root.opened && query.activeFocus && typeof query.Accessible.announce === "function")
+                query.Accessible.announce(query.summary)
+        }
     }
 
     contentItem: ColumnLayout {
@@ -160,18 +217,28 @@ Popup {
                 id: query
                 objectName: "commandSearch"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 46
+                Layout.preferredHeight: 48
+                Layout.minimumWidth: 0
                 placeholderText: root.host.tr("Раздел, файл, название чата или роль…", "Page, file, chat title or role…")
                 Accessible.name: root.host.tr("Быстрый переход по проекту", "Quick workspace navigation")
-                Accessible.description: status.text + ". " + count.text + (root.selected
-                    ? ". " + root.selected.title + " " + root.detail(root.selected)
-                    : root.rows.length && root.rows[0].disabled ? ". " + root.detail(root.rows[0]) : "")
+                readonly property string summary: {
+                    if (root.failure) return root.failure
+                    const prefix = root.scopes[root.scopeIndex].label + ". " + count.text + ". "
+                    if (!root.rows.length) return prefix + emptyLabel.text
+                    if (!root.selected)
+                        return prefix + (root.rows[0].disabled ? root.detail(root.rows[0]) : status.text)
+                    return prefix + root.kindLabel(root.selected) + ": " + root.selected.title
+                        + ". " + root.detail(root.selected)
+                }
+                Accessible.description: summary + (root.selected && !root.failure ? ". " + status.text : "")
+                    + ". " + root.scopeHint + ". " + root.host.tr("Esc закрыть", "Esc close")
+                onSummaryChanged: if (root.opened && activeFocus) feedback.restart()
                 selectByMouse: true
                 color: root.tokens.ink
                 placeholderTextColor: root.tokens.ink3
                 leftPadding: 42
                 font.family: root.tokens.text
-                font.pixelSize: Math.round(13 * root.host.textScale)
+                font.pixelSize: Math.round(14 * root.host.textScale)
                 background: Rectangle {
                     radius: root.tokens.radiusControl
                     color: root.tokens.surface
@@ -194,26 +261,32 @@ Popup {
                 onAccepted: if (root.selected) root.chosen(root.selected)
                 Keys.onPressed: function(event) {
                     if (inputMethodComposing || event.modifiers !== Qt.NoModifier) return
-                    if (event.key !== Qt.Key_Down && event.key !== Qt.Key_Up) return
-                    root.move(event.key === Qt.Key_Down ? 1 : -1)
+                    if (event.key === Qt.Key_Down || event.key === Qt.Key_Up)
+                        root.move(event.key === Qt.Key_Down ? 1 : -1)
+                    else if (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp)
+                        root.movePage(event.key === Qt.Key_PageDown ? 1 : -1)
+                    else return
                     event.accepted = true
                 }
             }
             Button {
                 objectName: "closeCommandPalette"
-                Layout.preferredWidth: 42
-                Layout.preferredHeight: 42
-                Accessible.name: root.host.tr("Закрыть поиск", "Close search")
+                Layout.preferredWidth: 54
+                Layout.preferredHeight: 38
+                Accessible.name: root.host.tr("Закрыть поиск", "Close search") + " · Esc"
                 onClicked: root.close()
+                Keys.onReturnPressed: root.close()
                 background: Rectangle {
                     radius: root.tokens.radiusControl
-                    color: parent.hovered ? root.tokens.surface2 : "transparent"
-                    border.color: parent.visualFocus ? root.tokens.primaryInk : "transparent"
+                    color: parent.hovered ? root.tokens.surface2 : root.tokens.surface
+                    border.color: parent.visualFocus ? root.tokens.primaryInk : root.tokens.lineStrong
+                    border.width: parent.visualFocus ? 2 : 1
                 }
                 contentItem: Text {
-                    text: "×"
+                    text: "Esc"
                     color: root.tokens.ink2
-                    font.pixelSize: 24
+                    font.family: root.tokens.mono
+                    font.pixelSize: Math.round(12 * root.host.textScale)
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -230,18 +303,21 @@ Popup {
                     required property var modelData
                     readonly property bool current: root.results.scope === modelData.key
                     objectName: "navigationScope_" + modelData.key
-                    Layout.preferredHeight: 34
-                    Layout.preferredWidth: caption.implicitWidth + 26
+                    Layout.preferredHeight: 36
+                    Layout.preferredWidth: caption.implicitWidth + 24
                     padding: 0
                     Accessible.name: caption.text
                     Accessible.selected: current
+                    Accessible.description: root.host.tr("Ctrl+Tab вперёд, Ctrl+Shift+Tab назад", "Ctrl+Tab next, Ctrl+Shift+Tab previous")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 750
+                    ToolTip.text: Accessible.description
                     onClicked: root.setScope(modelData.prefix)
                     Keys.onReturnPressed: click()
                     background: Rectangle {
                         radius: root.tokens.radiusControl
                         color: scope.current ? root.tokens.primaryTint : scope.hovered ? root.tokens.surface2 : "transparent"
-                        border.color: scope.visualFocus ? root.tokens.primaryInk
-                            : scope.current ? root.tokens.lineStrong : root.tokens.line
+                        border.color: scope.visualFocus ? root.tokens.primaryInk : "transparent"
                         border.width: scope.visualFocus ? 2 : 1
                     }
                     contentItem: Text {
@@ -249,8 +325,8 @@ Popup {
                         text: (modelData.prefix ? modelData.prefix + "  " : "") + modelData.label
                         color: scope.current ? root.tokens.primaryInk : root.tokens.ink2
                         font.family: root.tokens.text
-                        font.bold: scope.current
-                        font.pixelSize: Math.round(11 * root.host.textScale)
+                        font.weight: Font.DemiBold
+                        font.pixelSize: Math.round(11.5 * root.host.textScale)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -260,9 +336,10 @@ Popup {
             Text {
                 id: count
                 objectName: "navigationCount"
-                text: root.rows.length < root.results.total
-                    ? root.rows.length + root.host.tr(" из ", " of ") + root.results.total
-                    : root.host.tr("Найдено: ", "Matches: ") + root.results.total
+                text: (root.selected
+                    ? (root.selectedIndex + 1) + root.host.tr(" из ", " of ") + root.rows.length
+                    : root.host.tr("Найдено: ", "Matches: ") + root.rows.length)
+                    + (root.rows.length < root.results.total ? root.host.tr(" · всего ", " · total ") + root.results.total : "")
                 color: root.tokens.ink2
                 font.family: root.tokens.mono
                 font.pixelSize: Math.round(10 * root.host.textScale)
@@ -278,7 +355,17 @@ Popup {
             spacing: 3
             currentIndex: -1
             model: root.rows
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            readonly property bool scrollable: contentHeight > height + 1
+            ScrollBar.vertical: ScrollBar {
+                id: bar
+                policy: list.scrollable ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                contentItem: Rectangle {
+                    implicitWidth: 5
+                    radius: 3
+                    color: bar.pressed || bar.hovered ? root.tokens.primaryInk : root.tokens.ink3
+                    opacity: bar.active ? 1 : 0.6
+                }
+            }
             onHeightChanged: Qt.callLater(root.reveal)
             delegate: Button {
                 id: result
@@ -286,7 +373,7 @@ Popup {
                 required property int index
                 readonly property bool current: root.selectedIndex === index
                 readonly property string description: root.detail(modelData)
-                width: list.width - 14
+                width: list.width - (list.scrollable ? 14 : 0)
                 height: Math.round((description ? 49 : 37) * root.host.textScale)
                 padding: 0
                 enabled: !modelData.disabled
@@ -298,20 +385,31 @@ Popup {
                 background: Rectangle {
                     radius: root.tokens.radiusControl
                     color: result.current ? root.tokens.primaryTint : result.hovered ? root.tokens.surface2 : "transparent"
-                    border.color: result.current ? root.tokens.primaryInk : "transparent"
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 3
+                        height: Math.round(parent.height * 0.6)
+                        radius: 2
+                        visible: result.current
+                        color: root.tokens.primaryInk
+                    }
                 }
                 contentItem: RowLayout {
-                    spacing: 12
+                    spacing: 10
                     Text {
                         Layout.leftMargin: 12
-                        Layout.preferredWidth: Math.round(67 * root.host.textScale)
-                        text: root.kindLabel(modelData)
+                        Layout.preferredWidth: 26
+                        text: root.isPage(modelData) ? "↗" : root.scopes[root.scopeKeys.indexOf(modelData.kind)].prefix
+                        horizontalAlignment: Text.AlignHCenter
                         color: result.current ? root.tokens.primaryInk : root.tokens.ink3
-                        font.family: root.tokens.text
-                        font.pixelSize: Math.round(10 * root.host.textScale)
+                        font.family: root.tokens.mono
+                        font.pixelSize: Math.round(14 * root.host.textScale)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: 2
                         Text {
                             Layout.fillWidth: true
@@ -319,8 +417,8 @@ Popup {
                             textFormat: Text.PlainText
                             color: result.enabled ? root.tokens.ink : root.tokens.ink2
                             font.family: root.tokens.text
-                            font.pixelSize: Math.round(12 * root.host.textScale)
-                            font.bold: result.current
+                            font.pixelSize: Math.round(12.5 * root.host.textScale)
+                            font.weight: result.current ? Font.DemiBold : Font.Normal
                             elide: Text.ElideRight
                         }
                         Text {
@@ -330,41 +428,110 @@ Popup {
                             textFormat: Text.PlainText
                             color: result.enabled ? root.tokens.ink2 : root.tokens.amberInk
                             font.family: modelData.kind === "file" && result.enabled ? root.tokens.mono : root.tokens.text
-                            font.pixelSize: Math.round(10.5 * root.host.textScale)
+                            font.pixelSize: Math.round(11 * root.host.textScale)
                             elide: Text.ElideMiddle
                         }
                     }
                     Text {
-                        Layout.rightMargin: 14
-                        text: modelData.kind === "command" ? modelData.detail : result.current ? "↵" : ""
-                        color: result.current ? root.tokens.primaryInk : root.tokens.ink3
-                        font.family: root.tokens.mono
-                        font.pixelSize: Math.round((modelData.kind === "command" ? 10.5 : 15) * root.host.textScale)
+                        visible: root.showKinds
+                        text: root.kindLabel(modelData)
+                        color: root.tokens.ink3
+                        font.family: root.tokens.text
+                        font.pixelSize: Math.round(10.5 * root.host.textScale)
+                    }
+                    Rectangle {
+                        Layout.rightMargin: 12
+                        Layout.preferredWidth: shortcut.implicitWidth + 16
+                        Layout.preferredHeight: shortcut.implicitHeight + 8
+                        color: root.tokens.surface
+                        border.color: root.tokens.line
+                        radius: 5
+                        visible: !!shortcut.text
+                        Text {
+                            id: shortcut
+                            anchors.centerIn: parent
+                            text: modelData.kind === "command" && modelData.detail
+                                ? modelData.detail : result.current ? "Enter" : ""
+                            color: result.current ? root.tokens.primaryInk : root.tokens.ink2
+                            font.family: root.tokens.mono
+                            font.pixelSize: Math.round(10.5 * root.host.textScale)
+                        }
                     }
                 }
             }
-            Text {
+            ColumnLayout {
                 objectName: "navigationEmptyState"
                 anchors.centerIn: parent
+                width: parent.width - 24
+                spacing: 8
                 visible: !root.rows.length
-                text: root.host.tr("Совпадений нет. Измените запрос или выберите «Все».",
-                                   "No results. Try a different query or select All.")
-                color: root.tokens.ink2
-                font.family: root.tokens.text
-                font.pixelSize: Math.round(12 * root.host.textScale)
+                Text {
+                    id: emptyLabel
+                    Layout.fillWidth: true
+                    text: root.host.tr("Совпадений нет", "No matches")
+                    horizontalAlignment: Text.AlignHCenter
+                    color: root.tokens.ink
+                    font.family: root.tokens.text
+                    font.pixelSize: Math.round(13 * root.host.textScale)
+                    font.weight: Font.DemiBold
+                }
+                Button {
+                    id: retry
+                    objectName: "navigationRetry"
+                    readonly property bool scoped: root.results.scope !== "all"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: actionLabel.implicitWidth + 30
+                    Layout.preferredHeight: 36
+                    Accessible.name: actionLabel.text
+                    onClicked: {
+                        if (!scoped) query.clear()
+                        root.setScope("")
+                    }
+                    Keys.onReturnPressed: click()
+                    background: Rectangle {
+                        radius: root.tokens.radiusControl
+                        color: retry.hovered ? root.tokens.surface2 : root.tokens.primaryTint
+                        border.color: retry.visualFocus ? root.tokens.primaryInk : "transparent"
+                        border.width: 2
+                    }
+                    contentItem: Text {
+                        id: actionLabel
+                        text: retry.scoped ? root.host.tr("Искать везде", "Search all")
+                                           : root.host.tr("Очистить запрос", "Clear search")
+                        color: root.tokens.primaryInk
+                        font.family: root.tokens.text
+                        font.pixelSize: Math.round(11.5 * root.host.textScale)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
             }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: root.tokens.line }
-        Text {
-            id: status
-            objectName: "navigationStatus"
+        RowLayout {
+            id: footer
             Layout.fillWidth: true
-            text: root.failure || (root.rows.length && !root.selected
-                ? root.host.tr("Выберите другой результат или уточните запрос.", "Choose another result or refine the search.")
-                : root.instructions)
-            color: root.failure || !root.selected && root.rows.length ? root.tokens.amberInk : root.tokens.ink2
-            font.family: root.tokens.text
-            font.pixelSize: Math.round(11 * root.host.textScale)
+            spacing: 12
+            Text {
+                id: status
+                objectName: "navigationStatus"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: root.failure || (root.noSelection
+                    ? root.host.tr("Выберите другой результат или уточните запрос.", "Choose another result or refine the search.")
+                    : !root.rows.length ? root.host.tr("Измените запрос или фильтр.", "Try another query or filter.")
+                    : root.host.tr("↑ ↓  Выбор      PgUp / PgDn  Страница      Enter  Открыть",
+                                   "↑ ↓  Select      PgUp / PgDn  Page      Enter  Open"))
+                color: root.failure || root.noSelection ? root.tokens.amberInk : root.tokens.ink2
+                font.family: root.tokens.text
+                font.pixelSize: Math.round(11 * root.host.textScale)
+            }
+            Text {
+                text: root.scopeHint
+                color: root.tokens.ink2
+                font.family: root.tokens.text
+                font.pixelSize: Math.round(11 * root.host.textScale)
+            }
         }
     }
 }

@@ -251,9 +251,12 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         """Typed, thread-safe QML boundary around :class:`AppContext`."""
 
         stateChanged = Signal()
+        runProgressChanged = Signal()
         agentNetworkPanelPositionChanged = Signal()
         agentNetworkPanelVisibilityChanged = Signal()
         eventsChanged = Signal()
+        agentsChanged = Signal()
+        chatSessionsChanged = Signal()
         filesChanged = Signal()
         editorChanged = Signal()
         exploreSearchFinished = Signal(int, object)
@@ -307,6 +310,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._credential_busy = False
             self._last_event: dict[str, Any] = {}
             self._agent_activity: dict[str, dict[str, str]] = {}
+            self._agents: list[dict[str, Any]] = []
             self._files: list[dict[str, str]] = []
             self._attached_files: list[str] = []
             self._explore_query = ""
@@ -355,6 +359,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                     log.warning("saved model %s could not be restored: %s", saved_model, exc)
                     self._settings.remove("model/selected")
             self._remember_project(self.projectPath)
+            self._refresh_agents()
             self._refresh_chat_sessions()
             self._load_research_board()
             self._process = QProcess(self)
@@ -363,6 +368,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._process.readyReadStandardOutput.connect(self._read_process_output)
             self._process.finished.connect(self._process_finished)
             self._process.errorOccurred.connect(self._process_error)
+            # A full shell transition may change telemetry too. The reverse
+            # isn't true: individual tool events shouldn't rebuild preference,
+            # history, navigation and provider controls on the GUI thread.
+            self.stateChanged.connect(self.runProgressChanged)
             self.eventReceived.connect(self._accept_event)
             self.runFinished.connect(self._finish_run)
             self.goalRuntimeSetupFinished.connect(self._finish_goal_runtime_setup)
@@ -929,7 +938,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 })
             return rows
 
-        @Property(list, notify=stateChanged)
+        @Property(list, notify=chatSessionsChanged)
         def chatSessions(self) -> list[dict[str, Any]]:
             return [dict(row) for row in self._chat_sessions]
 
@@ -971,7 +980,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def running(self) -> bool:
             return self._running
 
-        @Property(str, notify=stateChanged)
+        @Property(str, notify=runProgressChanged)
         def statusText(self) -> str:
             if self._running:
                 return self._status
@@ -996,7 +1005,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             except (TypeError, ValueError):
                 return 8
 
-        @Property(bool, notify=stateChanged)
+        @Property(bool, notify=runProgressChanged)
         def canResumeGoal(self) -> bool:
             return bool(
                 self.connected and not self._running
@@ -1059,8 +1068,16 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def approvalMode(self) -> str:
             return str(getattr(self.ctx, "approval_mode", "ask"))
 
-        @Property(list, notify=stateChanged)
+        @Property(list, notify=agentsChanged)
         def agents(self) -> list[dict[str, Any]]:
+            return [dict(row) for row in self._agents]
+
+        def _clear_agent_activity(self) -> None:
+            self._agent_activity.clear()
+            self._refresh_agents()
+
+        def _refresh_agents(self) -> None:
+            """Only replace role delegates when their displayed data changes."""
             try:
                 rows = self.ctx.agent_rows()
             except Exception:  # noqa: BLE001
@@ -1092,7 +1109,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 for name, activity in self._agent_activity.items()
                 if name not in catalog_names
             ]
-            return live_roles + normalized
+            roles = live_roles + normalized
+            if roles != self._agents:
+                self._agents = roles
+                self.agentsChanged.emit()
 
         @Property(list, notify=eventsChanged)
         def events(self) -> list[dict[str, Any]]:
@@ -1374,6 +1394,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self._attachment_tracker = None
                 self._events = []
                 self._last_event = {}
+                self._clear_agent_activity()
                 self._open_tabs = []
                 self._open_path = ""
                 self._editor_contents = ""
@@ -1422,7 +1443,12 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         def _refresh_chat_sessions(self) -> None:
             directory = Path(self.projectPath) / ".gigaforge" / "chat"
-            self._chat_sessions = self._recent_chats.rows(directory, self._session_id)
+            # A broad state notification (including every incoming tool step)
+            # must not reset the sidebar's ListView or destroy a rename editor.
+            rows = self._recent_chats.rows(directory, self._session_id)
+            if rows != self._chat_sessions:
+                self._chat_sessions = rows
+                self.chatSessionsChanged.emit()
 
         @Slot(str, str)
         def renameChatSession(self, session_id: str, title: str) -> None:
@@ -1485,7 +1511,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._session_id = selected
             self._mode = "chat"
             self._engines.clear()
-            self._agent_activity.clear()
+            self._clear_agent_activity()
             self._last_event = self._events[-1] if self._events else {}
             self._status = "История чата открыта"
             self._refresh_chat_sessions()
@@ -1530,14 +1556,14 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         def terminalShell(self) -> str:
             return self._terminal_shell_name
 
-        @Property(str, notify=stateChanged)
+        @Property(str, notify=runProgressChanged)
         def lastGoal(self) -> str:
             try:
                 return str((self.ctx.snapshot().get("run") or {}).get("goal") or "Пока нет активных задач")
             except Exception:  # noqa: BLE001
                 return "Пока нет активных задач"
 
-        @Property(str, notify=stateChanged)
+        @Property(str, notify=runProgressChanged)
         def lastRunStatus(self) -> str:
             try:
                 status = str((self.ctx.snapshot().get("run") or {}).get("status") or "")
@@ -1545,7 +1571,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             except Exception:  # noqa: BLE001
                 return "Ожидание"
 
-        @Property(int, notify=stateChanged)
+        @Property(int, notify=runProgressChanged)
         def progressPercent(self) -> int:
             try:
                 if not self._running:
@@ -1561,12 +1587,9 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
         @Property(str, notify=stateChanged)
         def appearanceTheme(self) -> str:
             value = str(self._settings.value("ui/appearanceTheme", "jubilee") or "jubilee").strip().lower()
-            legacy = {
-                "light": "pearl",
-                "dark": "verdant",
-                "system": "pearl" if self._system_prefers_light() else "jubilee",
-            }
-            value = legacy.get(value, value)
+            if value == "system":
+                return "pearl" if self._system_prefers_light() else "jubilee"
+            value = {"light": "pearl", "dark": "verdant"}.get(value, value)
             return value if value in {"pearl", "graphite", "verdant", "jubilee"} else "jubilee"
 
         def _system_prefers_light(self) -> bool:
@@ -1663,6 +1686,20 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             if str(self._settings.value("ui/appearanceTheme", "pearl") or "pearl").strip().lower() == "system":
                 self.stateChanged.emit()
 
+        @Slot(str, result=bool)
+        def copyTranscriptText(self, text: str) -> bool:
+            """Copy only the displayed plain text supplied by an explicit UI action."""
+            if not text:
+                return False
+            try:
+                clipboard = _apps[0].clipboard()
+                if clipboard is None:
+                    return False
+                clipboard.setText(text)
+                return True
+            except (AttributeError, RuntimeError):
+                return False
+
         @Slot(str)
         def setLanguage(self, code: str) -> None:
             value = "en" if str(code).lower().startswith("en") else "ru"
@@ -1674,7 +1711,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             settings.sync()
             self.stateChanged.emit()
 
-        @Property(list, notify=stateChanged)
+        @Property(list, notify=runProgressChanged)
         def lastSteps(self) -> list[dict[str, Any]]:
             """Node timeline of the last run: name, status and measured duration."""
             try:
@@ -1693,7 +1730,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 })
             return out
 
-        @Property(int, notify=stateChanged)
+        @Property(int, notify=runProgressChanged)
         def runTokenTotal(self) -> int:
             """Measured token usage from the newest persisted run."""
             try:
@@ -1884,6 +1921,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self.ctx.snapshot()
             except Exception:  # noqa: BLE001
                 pass
+            self._refresh_agents()
             self.stateChanged.emit()
 
         @Slot()
@@ -2732,7 +2770,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._events = []
             self._last_event = {}
             self._pending_goal_resume_id = ""
-            self._agent_activity.clear()
+            self._clear_agent_activity()
             # A new conversation is a new attachment history: carrying digests
             # across chats would let a stale "unchanged" verdict suppress a file
             # the model has never actually seen.
@@ -2842,7 +2880,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                     )
                 self._running = True
                 self._status = "Подключаю агентов…"
-                self._agent_activity.clear()
+                self._clear_agent_activity()
                 event_text = str(text or "").strip()
                 self._events.append({"kind": "command", "text": event_text,
                                      "data": {
@@ -3103,6 +3141,8 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                         "status": "Завершил" if failed == 0 else "Есть ошибки",
                         "color": "#679ec8" if failed == 0 else "#d36f83",
                     }
+                if event_name in {"subagent.start", "subagent.finish", "subagents.spawn", "subagents.finish"}:
+                    self._refresh_agents()
             elif kind == "tool":
                 self._status = str(row.get("text") or "Выполняется действие")[:120]
                 if str(data.get("name") or "") == "goal":
@@ -3110,7 +3150,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             elif kind == "error":
                 self._status = str(row.get("text") or "Ошибка выполнения")[:180]
             self.eventsChanged.emit()
-            self.stateChanged.emit()
+            if kind == "command":
+                self.stateChanged.emit()
+            else:
+                self.runProgressChanged.emit()
 
         @Slot(object)
         def _finish_run(self, payload: Any) -> None:
@@ -3168,6 +3211,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                         status="Нет результата" if error else "Состояние неизвестно",
                         color="#d36f83" if error else "#a9bac8",
                     )
+            self._refresh_agents()
             if error:
                 self._status = f"Завершено с ошибкой: {error[:180]}"
             elif str(self._last_event.get("kind") or "") == "error":

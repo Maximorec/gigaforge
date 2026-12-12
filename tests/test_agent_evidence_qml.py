@@ -8,6 +8,7 @@ import subprocess
 import sys
 import traceback
 from pathlib import Path
+from unittest.mock import patch
 
 
 def test_agent_evidence_in_desktop(tmp_path):
@@ -87,13 +88,20 @@ def _launch():
             app.processEvents()
 
         def burst(focused, count):
-            # Each bridge event notifies both eventsChanged and stateChanged.
+            # Each event carries progress, not an unrelated full-shell refresh.
             target = item(focused)
             assert target.hasActiveFocus()
             revision = store.property("revision")
-            for _ in range(count):
-                bridge._accept_event({"kind": "tool", "data": {"name": "read_file"}})
-            app.processEvents()
+            before = len(role_updates)
+            full_before = len(full_updates)
+            with patch.object(bridge.ctx, "snapshot", return_value={"kpis": {"tokens": {"total": 1234}}}):
+                for i in range(count):
+                    bridge._accept_event({"kind": "tool", "data": {"name": "read_file"}, "text": f"Read {i}"})
+                assert len(full_updates) == full_before
+                assert window.property("displayStatusText") == f"Read {count - 1}"
+                assert window.property("contextRunTokens") == 1234
+                app.processEvents()
+            assert len(role_updates) == before
             assert store.property("revision") == revision + 1
             assert target is item(focused) and target.hasActiveFocus()
 
@@ -101,6 +109,13 @@ def _launch():
         store = window.findChild(QObject, "agentEvidenceStore")
         assert store is not None
         initial = store.property("revision")
+        roles = next(obj for obj in window.findChildren(QObject) if hasattr(obj, "filteredAgentsChanged"))
+        full_updates = []
+        bridge.stateChanged.connect(lambda: full_updates.append(True))
+        role_updates = []
+        roles.filteredAgentsChanged.connect(lambda: role_updates.append(True))
+        bridge.refresh()
+        assert not role_updates
         bridge.stateChanged.emit()
         app.processEvents()
         assert store.property("revision") == initial
@@ -153,7 +168,9 @@ def _launch():
         assert item("orchestrationParticipants").property("count") == 0
 
         event("subagent.start", name="reviewer", spawn_index=0)
+        assert len(role_updates) == 2  # Batch and reviewer each changed once.
         event("subagent.finish", name="reviewer", spawn_index=0, ok=False, duration_ms=17)
+        assert len(role_updates) == 3
         for i in range(1, 7):
             event("subagent.start", name=f"worker-{i}", spawn_index=i)
         assert item("orchestrationParticipants").property("count") == 7
@@ -216,6 +233,20 @@ def _launch():
         assert not panel.property("selectedAgentId")
         assert panel.property("summary").startswith("Демо")
         assert item("orchestrationRunState").property("text") == "ДЕМО"
+
+        # End-of-run state changes without a new event still reach the catalog.
+        bridge._finish_run({})
+        app.processEvents()
+        assert all(r["status"] != "Работает" for r in bridge.agents)
+        assert window.property("contextActiveAgents").toVariant()
+        other = Path(bridge.projectPath).parent / "other-project"
+        other.mkdir()
+        bridge.selectProjectFolder(other.as_uri(), "")
+        app.processEvents()
+        assert Path(bridge.projectPath) == other
+        assert not window.property("contextActiveAgents").toVariant()
+        assert all(r["status"] == "В каталоге" for r in bridge.agents)
+        assert not store.property("current").toVariant()["participants"]
 
     def probe():
         nonlocal completed

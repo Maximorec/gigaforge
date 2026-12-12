@@ -56,6 +56,8 @@ def _launch():
     for year in ("2025", "2026"):
         (repo / year).mkdir()
         (repo / year / "Счёт 00001.txt").write_text(f"Contents {year}", encoding="utf-8")
+    for n in range(63):
+        (repo / f"bulk-{n:03}.txt").write_text("Fixture", encoding="utf-8")
     (repo / "binary.dat").write_bytes(b"\0not text")
     app = QGuiApplication([])
     failures = []
@@ -85,6 +87,9 @@ def _launch():
             app.processEvents()
 
         def click(control):
+            # Flush pending layout after a filter change before mapping the
+            # target; the popup collapses when a query has no matches.
+            window.grabWindow()
             assert control.isVisible() and control.isEnabled()
             middle = QPointF(control.width() / 2, control.height() / 2)
             point = control.mapToScene(middle).toPoint()
@@ -107,6 +112,40 @@ def _launch():
             assert item("commandSearch").hasActiveFocus()
             key(Qt.Key_Escape)
 
+        # Ctrl+Tab changes only the filter, not focus or the original spelling.
+        # This also exercises the file prefix produced by a Windows backslash.
+        search(r"\ОтЧёт")
+        query = item("commandSearch")
+        palette = item("commandPalette")
+        assert item("navigationRetry").isVisible()
+        key(Qt.Key_Tab, Qt.ControlModifier)
+        assert query.hasActiveFocus() and query.property("text") == "@ОтЧёт"
+        assert palette.property("selectedId") == "chat:report"
+        key(Qt.Key_Tab, Qt.ControlModifier | Qt.ShiftModifier)
+        assert query.hasActiveFocus() and query.property("text") == "/ОтЧёт"
+        click(item("navigationRetry"))
+        assert query.hasActiveFocus() and query.property("text") == "ОтЧёт"
+        assert palette.property("selectedId") == "chat:report" and not bridge.activeSessionId
+        key(Qt.Key_Escape)
+
+        # The result count distinguishes the displayed slice from total matches.
+        # Page navigation must reveal the selection without wrapping at the ends.
+        search("/bulk")
+        results = item("commandResults")
+        assert results.property("count") == 60 and "63" in item("navigationCount").property("text")
+        window.grabWindow()
+        key(Qt.Key_PageDown)
+        assert 1 < palette.property("selectedIndex") < 59
+        key(Qt.Key_PageDown)
+        assert results.property("contentY") > results.property("originY")
+        for _ in range(12):
+            key(Qt.Key_PageDown)
+        assert palette.property("selectedIndex") == 59 and not bridge.openPath
+        for _ in range(12):
+            key(Qt.Key_PageUp)
+        assert palette.property("selectedIndex") == 0 and query.hasActiveFocus()
+        key(Qt.Key_Escape)
+
         click(item("commandSearchButton"))
         assert item("commandSearch").hasActiveFocus()
         enter("no-such-item")
@@ -114,6 +153,10 @@ def _launch():
         assert item("navigationEmptyState").isVisible()
         key(Qt.Key_Return)
         assert item("commandSearch").hasActiveFocus()
+        click(item("navigationRetry"))
+        assert query.hasActiveFocus() and query.property("text") == ""
+        assert item("commandResults").property("count") > 0
+        enter("обзор")
         key(Qt.Key_A, Qt.ControlModifier)
         enter("счет")
         # Repeater delegates live in their visual parent, not the QObject tree.
@@ -170,6 +213,10 @@ def _launch():
         bridge.attachFile(str(attachment))
         search("@планы")
         blocked()
+        # Even the open chat reloads its transcript; no rows can be chosen.
+        search("@отчет")
+        assert not palette.property("selectedId") and "вложения" in query.property("summary")
+        blocked()
         assert bridge.activeSessionId == "report" and composer.hasActiveFocus()
         bridge.removeAttachment(str(attachment))
         search("@планы")
@@ -182,6 +229,9 @@ def _launch():
         search("> settings")  # English term in the Russian UI.
         open_result()
         assert window.property("activePage") == "settings"
+        search(">chatGraph")
+        assert "Чат" in query.property("summary") and "вложения" not in query.property("summary")
+        blocked()
         window.resize(1540, 980)
         bridge.setLanguage("en")
         app.processEvents()

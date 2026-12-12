@@ -20,14 +20,25 @@ FloatingWindow {
         compact: bridge.density === "compact"
         motion: bridge.motionEnabled
     }
+    // Compose the glass against its own field, not the conversation below it.
+    gradient: Gradient {
+        GradientStop { position: 0; color: Qt.tint(themeTokens.field, themeTokens.glassTop) }
+        GradientStop { position: 1; color: Qt.tint(themeTokens.field, themeTokens.glassBottom) }
+    }
     visible: root.host.chatWindowOpen
     stackLevel: root.host.chatWindowZ
-    onVisibleChanged: if (visible) root.host.raiseFloatingWindow("chat")
+    // Keep an unopened secondary view out of the hot path. After first use,
+    // retain its model across hide/show so a reading position is not reset.
+    property bool openedOnce: false
+    onVisibleChanged: if (visible) {
+        openedOnce = true
+        root.host.raiseFloatingWindow("chat")
+    }
     onRaiseRequested: root.host.raiseFloatingWindow("chat")
     title: root.host.tr("Рабочий чат", "Workspace chat") + " · " + bridge.projectName
-    iconText: "\uE8BD"
-    iconFont: "Segoe MDL2 Assets"
-    accent: themeTokens.aqua
+    iconText: "G"
+    iconFont: themeTokens.display
+    accent: themeTokens.primaryInk
     closeLabel: root.host.tr("Закрыть чат", "Close chat")
     minimizeLabel: root.host.tr("Свернуть чат", "Minimize chat")
     maximizeLabel: root.host.tr("Развернуть чат", "Maximize chat")
@@ -49,7 +60,7 @@ FloatingWindow {
         bridge.saveFloatingChatGeometry(x, y, width, height)
     }
 
-    readonly property var transcriptEvents: root.host.chatTranscriptEvents.filter(function(event) {
+    readonly property var transcriptEvents: !openedOnce ? [] : root.host.chatTranscriptEvents.filter(function(event) {
         const data = event.data || {}
         return event.kind !== "snapshot" && (event.kind === "toolGroup" || event.kind === "command"
             || !!String(event.text || "").trim()
@@ -96,7 +107,7 @@ FloatingWindow {
                 Accessible.name: root.host.tr("Прокрутить к последнему сообщению", "Scroll to latest message")
                 onClicked: {
                     floatingChatTranscript.followTail = true
-                    Qt.callLater(function() { floatingChatTranscript.positionViewAtEnd() })
+                    Qt.callLater(floatingChatTranscript.alignLatest)
                 }
                 background: Rectangle {
                     radius: themeTokens.radiusPill
@@ -117,21 +128,33 @@ FloatingWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             radius: themeTokens.radiusInner
-            color: themeTokens.light ? "#F3FFFFFF" : themeTokens.surface2
+            color: Qt.tint(themeTokens.field, themeTokens.surface2)
             border.color: themeTokens.lineSoft
             clip: true
 
             ListView {
                 id: floatingChatTranscript
+                objectName: "floatingChatTranscript"
                 anchors.fill: parent
                 anchors.margins: 10 * root.host.densityScale
                 clip: true
                 spacing: 8 * root.host.densityScale
                 model: chatFloatingWindow.transcriptEvents
                 property bool followTail: true
-                onMovementStarted: if (root.host.temporalDesign) followTail = false
+                readonly property string sessionIdentity: bridge.projectPath + "|" + bridge.activeSessionId
+                onSessionIdentityChanged: {
+                    followTail = true
+                    Qt.callLater(alignLatest)
+                }
+                function alignLatest() {
+                    if (visible && count && followTail && !moving) positionViewAtEnd()
+                }
+                onMovementStarted: followTail = false
                 onMovementEnded: followTail = atYEnd
-                onCountChanged: if (followTail) Qt.callLater(function() { if (floatingChatTranscript.followTail) floatingChatTranscript.positionViewAtEnd() })
+                onCountChanged: if (followTail) Qt.callLater(alignLatest)
+                onHeightChanged: if (followTail) Qt.callLater(alignLatest)
+                onContentHeightChanged: if (followTail) Qt.callLater(alignLatest)
+                onVisibleChanged: if (followTail) Qt.callLater(alignLatest)
                 delegate: Item {
                     id: floatingChatEventRow
                     required property var modelData
@@ -143,61 +166,28 @@ FloatingWindow {
                             || root.host.expandedToolGroups[String(modelData.groupId)] === true)
                     property bool userMessage: !toolGroup
                         && (eventData.role === "user" || modelData.kind === "command")
-                    property var sources: eventData.sources || []
                     property var metrics: eventData.metrics || ({})
-                    property string firstAttachmentName: (eventData.attachments || []).length > 0
-                        ? String(eventData.attachments[0].name || "") : ""
                     width: floatingChatTranscript.width
-                    height: Math.max(18, chatMessageContent.implicitHeight + (userMessage ? 18 : 2))
+                    height: Math.max(18, (toolGroup ? chatMessageContent.implicitHeight : floatingMessage.height) + 2)
 
-                    Rectangle {
-                        visible: floatingChatEventRow.userMessage
-                        x: floatingChatEventRow.width - width
-                        y: 0
-                        width: Math.min(floatingChatEventRow.width * 0.84,
-                            Math.max(180, chatMessageContent.implicitWidth + 18,
-                                floatingChatEventRow.firstAttachmentName.length * 6.2 + 48))
-                        height: floatingChatEventRow.height
-                        radius: themeTokens.radiusInner
-                        color: themeTokens.primaryTint
-                        gradient: floatingUserMessageGradient
-                        border.color: themeTokens.lineStrong
-                        Gradient {
-                            id: floatingUserMessageGradient
-                            GradientStop { position: 0.0; color: themeTokens.aquaTint }
-                            GradientStop { position: 1.0; color: themeTokens.mintTint }
+                    Loader {
+                        id: floatingMessage
+                        active: !floatingChatEventRow.toolGroup
+                        width: floatingChatEventRow.width
+                        sourceComponent: TranscriptMessage {
+                            host: root.host
+                            tokens: themeTokens
+                            message: floatingChatEventRow.modelData
+                            userMessage: floatingChatEventRow.userMessage
+                            viewport: floatingChatTranscript
                         }
                     }
 
                     Column {
                         id: chatMessageContent
-                        x: floatingChatEventRow.userMessage ? floatingChatEventRow.width - width : 0
-                        y: 0
-                        width: floatingChatEventRow.userMessage
-                            ? Math.min(floatingChatEventRow.width * 0.84, Math.max(
-                                180, messageBody.implicitWidth + 18,
-                                floatingChatEventRow.firstAttachmentName.length * 6.2 + 48
-                            ))
-                            : floatingChatEventRow.width * 0.97
+                        visible: floatingChatEventRow.toolGroup
+                        width: floatingChatEventRow.width * 0.97
                         spacing: 5 * root.host.densityScale
-                        Text {
-                            visible: parent.parent.userMessage || parent.parent.modelData.kind === "error"
-                            text: parent.parent.userMessage
-                                ? root.host.tr("ВЫ", "YOU")
-                                : root.host.tr("ОШИБКА", "ERROR")
-                            color: parent.parent.userMessage ? themeTokens.primary : themeTokens.fail
-                            font.family: themeTokens.text
-                            font.pixelSize: Math.round(8.5 * root.host.textScale)
-                            font.bold: true
-                            font.letterSpacing: 0.7
-                        }
-                        Text {
-                            visible: floatingChatEventRow.modelData.kind === "say"
-                            text: "GigaForge"
-                            color: themeTokens.ink3
-                            font.family: themeTokens.text
-                            font.pixelSize: Math.round(8 * root.host.textScale)
-                        }
                         Button {
                             objectName: "toggleFloatingToolCallsGroup_" + floatingChatEventRow.modelData.groupId
                             Accessible.name: root.host.tr(
@@ -274,87 +264,6 @@ FloatingWindow {
                                 color: themeTokens.ink4
                                 font.family: themeTokens.mono
                                 font.pixelSize: Math.round(8.5 * root.host.textScale)
-                            }
-                        }
-                        Text {
-                            id: messageBody
-                            visible: !parent.parent.toolGroup
-                            width: parent.width
-                            text: String(parent.parent.modelData.text || "")
-                            color: parent.parent.modelData.kind === "error" ? themeTokens.fail
-                                : parent.parent.userMessage ? themeTokens.ink : themeTokens.ink2
-                            font.family: themeTokens.text
-                            font.pixelSize: Math.round(root.host.materialDesign ? 13 * root.host.textScale : root.host.temporalDesign ? 12 * root.host.textScale : parent.parent.userMessage ? 10.5 : 10 * root.host.textScale)
-                            lineHeight: root.host.materialDesign ? 1.32 : root.host.temporalDesign ? 1.24 : 1.0
-                            lineHeightMode: Text.ProportionalHeight
-                            font.bold: parent.parent.userMessage
-                            wrapMode: Text.Wrap
-                            textFormat: Text.PlainText
-                        }
-                        Flow {
-                            id: floatingSentAttachmentsFlow
-                            visible: floatingChatEventRow.userMessage
-                                && (floatingChatEventRow.eventData.attachments || []).length > 0
-                            width: chatMessageContent.width
-                            spacing: 4 * root.host.densityScale
-                            Repeater {
-                                model: floatingChatEventRow.eventData.attachments || []
-                                delegate: Rectangle {
-                                    id: floatingSentAttachmentRow
-                                    required property var modelData
-                                    property string attachmentName: String(modelData.name || "")
-                                    width: Math.min(
-                                        220 * root.host.densityScale,
-                                        Math.max(92 * root.host.densityScale,
-                                            floatingSentAttachmentName.implicitWidth + 34 * root.host.densityScale)
-                                    )
-                                    height: 23 * root.host.densityScale
-                                    radius: themeTokens.radiusPill
-                                    color: themeTokens.surface2
-                                    border.color: themeTokens.lineSoft
-                                    Accessible.name: root.host.tr("Прикреплённый файл: ", "Attached file: ")
-                                        + attachmentName
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 7 * root.host.densityScale
-                                        anchors.rightMargin: 7 * root.host.densityScale
-                                        spacing: 5 * root.host.densityScale
-                                        FileTypeIcon {
-                                            path: floatingSentAttachmentRow.attachmentName
-                                            size: Math.round(15 * root.host.densityScale)
-                                        }
-                                        Text {
-                                            id: floatingSentAttachmentName
-                                            text: floatingSentAttachmentRow.attachmentName
-                                            color: themeTokens.ink2
-                                            font.family: themeTokens.mono
-                                            font.pixelSize: Math.round(8 * root.host.textScale)
-                                            elide: Text.ElideMiddle
-                                            Layout.fillWidth: true
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        TaskResultCard {
-                            visible: root.host.isTaskReport(floatingChatEventRow.eventData)
-                            width: chatMessageContent.width
-                            height: implicitHeight
-                            host: root.host
-                            reportData: floatingChatEventRow.eventData
-                            reportId: String(floatingChatEventRow.modelData.reportId || "")
-                        }
-                        Flow {
-                            visible: floatingChatEventRow.sources.length > 0
-                            width: chatMessageContent.width
-                            spacing: 4 * root.host.densityScale
-                            Repeater {
-                                model: floatingChatEventRow.sources
-                                delegate: SourceChip {
-                                    required property var modelData
-                                    host: root.host
-                                    sourceData: modelData
-                                }
                             }
                         }
                         Repeater {
