@@ -1189,13 +1189,16 @@ Item {
     readonly property string nativeRendererName: useGpuField ? "Qt Quick GPU · QSB"
         : hardwareRendering && setting("renderer", "auto") !== "canvas"
             ? "Canvas 2D · QSB fallback" : "Canvas 2D"
+    readonly property string referenceStatus: themeName !== "jubilee" ? "inactive-theme"
+        : !referenceRequested ? "native-selected"
+        : !referenceAllowed ? "webengine-not-initialized"
+        : !hardwareRendering ? "qt-software-backend"
+        : referenceLoader.status === Loader.Error ? "qml-loader-error"
+        : referenceLoader.item && referenceLoader.item.failed ? referenceLoader.item.failureReason
+        : useReferenceField ? "ready" : "starting"
     readonly property string rendererName: useReferenceField ? referenceLoader.item.rendererName
-        : referenceRequested && referenceAllowed && hardwareRendering && referenceLoader.status !== Loader.Error
-            && (!referenceLoader.item || !referenceLoader.item.failed)
-            ? nativeRendererName + " · reference starting"
-        : referenceRequested && referenceAllowed && hardwareRendering
-            ? nativeRendererName + " · reference unavailable (fallback)"
-        : nativeRendererName
+        : referenceStatus === "inactive-theme" || referenceStatus === "native-selected" ? nativeRendererName
+        : nativeRendererName + " · " + referenceStatus
     readonly property real deviceScale: Window.window ? Math.max(1, Window.window.devicePixelRatio) : 1
     readonly property real estimatedPixels: Math.max(1, width * height * deviceScale * deviceScale)
     readonly property real qualityScale: setting("adaptive", "auto") === "off" ? 1.0

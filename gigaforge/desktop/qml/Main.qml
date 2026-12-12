@@ -49,7 +49,8 @@ ApplicationWindow {
         navigateTo(pageHistory.entries[pageHistory.cursor], true)
     }
 
-    property var jubileeVisualSettings: JubileeReference.sanitizeVisual(visualSettingsStore.values)
+    property var jubileeVisualSettings: JubileeReference.unifiedVisual(visualSettingsStore.values)
+    readonly property string jubileeDesignRevision: "Unified / 1"
     readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
         && jubileeVisualSettings.sculptedAnatomy === true
     readonly property bool semanticColorEnabled: bridge.appearanceTheme === "jubilee"
@@ -75,6 +76,7 @@ ApplicationWindow {
     property bool contextVisible: bridge.contextPanelVisible
     readonly property int contextMinimumWindowWidth: 1120
     readonly property string graphicsRenderer: ambientBackdrop.rendererName
+    readonly property string graphicsReferenceStatus: ambientBackdrop.referenceStatus
     readonly property int graphicsQualityPressure: ambientBackdrop.qualityPressure
     readonly property string graphicsQualityState: ambientBackdrop.qualityState
     readonly property real graphicsRenderScale: ambientBackdrop.renderScale
@@ -610,7 +612,7 @@ ApplicationWindow {
         }
     }
     function setJubileeVisualSettings(values) {
-        jubileeVisualSettings = JubileeReference.sanitizeVisual(values)
+        jubileeVisualSettings = JubileeReference.unifiedVisual(values)
         visualSettingsSaveTimer.restart()
     }
     function workspaceIntentLabel(intent) {

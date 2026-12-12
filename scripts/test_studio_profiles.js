@@ -39,6 +39,31 @@ const sanitized = ctx.sanitizeVisual(malformed);
 assert.ok(!sanitized.bad);
 assert.equal(sanitized.speed, ctx.defaults.speed);
 assert.ok(sanitized.motion);
-assert.match(fs.readFileSync(path.join(ui, "JubileeStudio.qml"), "utf8"),
-    /JubileeReference\.applyProfile\(visualSettings, preset\.values\)/);
+const studio = fs.readFileSync(path.join(ui, "JubileeStudio.qml"), "utf8");
+assert.match(studio, /JubileeReference\.unifiedVisual\(next\)/);
+assert.doesNotMatch(studio, /studioPresets|applyPreset/);
+for (const p of ctx.builtPresets) {
+    const old = ctx.applyProfile({motion:false,left:283,right:325}, p.values);
+    const unified = ctx.unifiedVisual(old);
+    for (const key of ["semanticChoreography","aureaComposition","smartComposition",
+        "sculptedAnatomy","materialDesign","spatialMorph","luxOptics","harmonia","neural","stateReactive"])
+        assert.equal(unified[key], true, p.name + ": " + key);
+    assert.equal(unified.renderer, "auto");
+    assert.equal(unified.profile, "living");
+    assert.equal(unified.adaptive, "auto");
+    assert.equal(unified.motion, false);
+    assert.equal(unified.left, 283);
+    assert.equal(unified.right, 325);
+    assert.deepEqual(ctx.unifiedVisual(unified), unified);
+}
+const stale = ctx.unifiedVisual({renderer:"qml",sculptedAnatomy:false,materialDesign:false,motion:false,quality:"eco",intensity:70});
+assert.equal(stale.renderer,"auto");
+assert.equal(stale.sculptedAnatomy,true);
+assert.equal(stale.materialDesign,true);
+assert.equal(stale.motion,false);
+assert.equal(stale.quality,"eco");
+assert.equal(stale.intensity,70);
+const restored = ctx.resetUnifiedVisual(stale);
+assert.equal(restored.motion,false);
+assert.equal(restored.intensity,ctx.factoryVisual().intensity);
 console.log("PASS studio profile validation, accessibility preferences and legacy presets");

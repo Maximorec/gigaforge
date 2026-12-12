@@ -96,6 +96,8 @@ Window {{
             invalidPresets: invalid,
             referenceRequested: field.referenceRequested,
             referenceActive: field.useReferenceField,
+            referenceStatus: field.referenceStatus,
+            unified: Reference.unifiedVisual({{renderer:"qml", sculptedAnatomy:false, motion:false}}),
             photo: photo,
             visiblePreset: Reference.studioPresets[0].name,
             focusPayload: field.photonicFocusPayload({{centerX: 70, centerY: 40, width: 100, height: 20}}),
@@ -175,3 +177,12 @@ def test_reference_focus_payload_is_finite(tmp_path: Path) -> None:
     report = _run_qml_probe(tmp_path)
     assert report["focusPayload"] == {"x": 20, "y": 30, "w": 100, "h": 20}
     assert report["invalidFocus"] is None
+
+
+def test_legacy_settings_activate_unified_design(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+    assert report["referenceStatus"] == "webengine-not-initialized"
+    assert report["unified"]["renderer"] == "auto"
+    assert report["unified"]["sculptedAnatomy"] is True
+    assert report["unified"]["materialDesign"] is True
+    assert report["unified"]["motion"] is False

@@ -8,6 +8,13 @@ Item {
     property var fieldHost: null
     property bool usable: false
     property bool failed: false
+    property string failureReason: "reference-failed"
+    function fail(reason) {
+        failureReason = reason
+        failed = true
+        usable = false
+        console.warn("Jubilee photonic fallback:", reason)
+    }
     property bool loaded: false
     property bool pending: false
     property int pendingTicks: 0
@@ -30,7 +37,7 @@ Item {
     function submit() {
         if (failed || !fieldHost || !loaded) return
         if (pending) {
-            if (++pendingTicks > 100) { failed = true; usable = false }
+            if (++pendingTicks > 100) fail("javascript-timeout")
             return
         }
         const snapshot = fieldHost.photonicSnapshot()
@@ -49,7 +56,7 @@ Item {
             if (failed) return
             try {
                 const report = JSON.parse(String(result))
-                if (report.error) { failed = true; usable = false; return }
+                if (report.error) { fail("photonic-render-error"); return }
                 if (report.ok) {
                     usable = true
                     rendererName = "Reference · " + report.renderer
@@ -61,8 +68,8 @@ Item {
                     compositionMode = report.attention ? String(report.attention.mode || "") : ""
                     compositionGains = report.composition || ({})
                     harmoniaStats = report.harmonia || null
-                } else if (++startupTicks > 100) { failed = true; usable = false }
-            } catch (e) { failed = true; usable = false }
+                } else if (++startupTicks > 100) fail("no-first-frame")
+            } catch (e) { fail("invalid-render-report") }
         })
     }
 
@@ -84,11 +91,11 @@ Item {
                 layer.loaded = true
                 layer.submit()
             } else if (info.status === WebEngineView.LoadFailedStatus) {
-                layer.failed = true; layer.usable = false
+                layer.fail("local-page-load-error")
             }
         }
         onRenderProcessTerminated: function(status, code) {
-            layer.failed = true; layer.usable = false
+            layer.fail("webengine-process-terminated")
         }
         onNavigationRequested: function(request) {
             if (String(request.url) !== String(Qt.resolvedUrl("photonic/reference-field.html")))
@@ -100,7 +107,7 @@ Item {
         repeat: true
         running: !layer.failed
         onTriggered: {
-            if (!layer.loaded && ++layer.startupTicks > 150) { layer.failed = true; layer.usable = false }
+            if (!layer.loaded && ++layer.startupTicks > 150) layer.fail("local-page-timeout")
             layer.submit()
         }
     }

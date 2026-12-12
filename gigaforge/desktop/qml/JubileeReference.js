@@ -176,6 +176,29 @@ function factoryVisual() {
     return sanitizeVisual(Object.assign({}, defaults, studioPresets[0].values))
 }
 
+// Historical presets remain data for compatibility/testing, not modes of the
+// live shell. One composition owns all artistic subsystems. Only practical
+// user preferences can cross this boundary, including reduced motion.
+var userVisualKeys = ["motion", "left", "right", "compact", "ctx", "graphShare",
+    "quality", "intensity", "speed"]
+
+function unifiedVisual(values) {
+    const next = factoryVisual()
+    const previous = sanitizeVisual(values)
+    for (const key of userVisualKeys)
+        if (values && Object.prototype.hasOwnProperty.call(values, key))
+            next[key] = previous[key]
+    return next
+}
+
+function resetUnifiedVisual(values) {
+    const next = factoryVisual()
+    const previous = sanitizeVisual(values)
+    for (const key of ["motion", "left", "right", "compact", "ctx", "graphShare"])
+        next[key] = previous[key]
+    return next
+}
+
 // A portable profile is data, never QML/JavaScript. Drop unknown fields,
 // validate each known field and preserve explicitly chosen layout/motion.
 function sanitizeVisual(values) {

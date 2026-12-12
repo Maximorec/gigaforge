@@ -27,6 +27,7 @@ Item {
     readonly property string fieldTint: livingField.displayTint
     readonly property bool photonicReferenceActive: livingField.useReferenceField
     readonly property string rendererName: livingField.rendererName
+    readonly property string referenceStatus: livingField.referenceStatus
     readonly property int qualityPressure: livingField.loadPressure
     readonly property string qualityState: livingField.qualityState
     readonly property real renderScale: livingField.renderScale

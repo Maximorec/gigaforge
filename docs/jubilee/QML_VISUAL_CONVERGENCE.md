@@ -48,3 +48,11 @@ The native focus rectangle now supplies finite width and height to the photonic 
 ## Phase 3 — living agent graph
 
 Phase 2 passed both GitHub Actions jobs (run 49020137036). The real AgentNetworkPanel now uses AUREA's shared graphPlan for the same coordinates of nodes, core and local structural paths. The optional GigaCore label is placed only when its bounds and clearance fit; its object name connects it to the existing reference protection mask. ANIMA role glyphs replace letters when enabled and when space permits. Canonical run states select independent status shapes, including queued and missing outcome. Catalog/unknown evidence semantics are unchanged. When the reference graph is active, native links are subdued and native animated sparks stop; fallback still animates running participants. Reduced motion also suppresses sparks. Added compact layout, status-enum and actual Qt geometry regression checks. No change to providers, tool permissions, task execution or original reference equations. Native desktop screenshot/performance acceptance remains outstanding.
+
+## Phase 4 — one adaptive environment, no preset dependency
+
+The user's Windows screenshot still shows the old native field and logo treatment. This is not evidence of reference parity. Phase 3 CI passed, but those tests use software/offscreen Qt and do not verify the WebEngine overlay on Windows.
+
+Main now normalizes all legacy persisted visual settings through unifiedVisual: the restored artistic subsystems are always enabled in Jubilee, the renderer and adaptation are automatic, and only motion, layout, quality, intensity and speed survive as practical user preferences. The old preset definitions remain for legacy data contracts and regression tests but are not exposed in Studio. The Studio offers practical controls and shows the actual renderer plus a specific fallback status. TEMPO is not enabled yet because its full native integration is unfinished.
+
+This change does not replace the native shell with the reference HTML UI. The real QML composition still needs visual convergence and a live Windows capture. No browser screenshot is used as proof. No provider settings, project data, or permissions are changed. Existing custom artistic presets are no longer applied to the live Jubilee environment; other appearance themes remain selectable.
