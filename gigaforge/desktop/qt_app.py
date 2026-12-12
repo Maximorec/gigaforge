@@ -90,6 +90,7 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
     _QObject, _Property, QUrl, _Signal, _Slot, applications = qt
     QGuiApplication, QQmlApplicationEngine = applications
     # Qt WebEngine Quick must initialize before QGuiApplication. It is optional.
+    reference_webengine_available = False
     if QGuiApplication.instance() is None:
         try:
             if _QObject.__module__.startswith("PySide6"):
@@ -97,6 +98,7 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
             else:
                 from PyQt6.QtWebEngineQuick import QtWebEngineQuick
             QtWebEngineQuick.initialize()
+            reference_webengine_available = os.environ.get("QT_QPA_PLATFORM", "").split(":")[0] not in {"offscreen", "minimal"}
         except (ImportError, RuntimeError, AttributeError) as exc:
             log.info("Reference WebEngine unavailable; native fallback: %s", exc)
     app = QGuiApplication.instance() or QGuiApplication([])
@@ -157,6 +159,7 @@ def run_qml(*, repo_root: str | None = None, offline: bool = False,
     # the engine has destroyed its QML tree, including bindings run on close.
     bridge.setParent(engine)
     engine.rootContext().setContextProperty("bridge", bridge)
+    engine.rootContext().setContextProperty("referenceWebEngineAvailable", reference_webengine_available)
 
     def report_qml_warnings(warnings: Any) -> None:
         for warning in warnings:

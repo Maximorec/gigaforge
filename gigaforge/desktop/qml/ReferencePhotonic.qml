@@ -13,6 +13,7 @@ Item {
     property int pendingTicks: 0
     property int startupTicks: 0
     property string rendererName: "Reference · starting"
+    objectName: "referencePhotonicLayer"
     property real referencePhase: 0
     property real referencePulse: 0
     property string referenceTint: ""

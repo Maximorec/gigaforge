@@ -6,10 +6,14 @@ import QtCore
 
 import "JubileeReference.js" as JubileeReference
 import "GeniusNavigation.js" as Genius
+import "photonic/semantic.js" as Semantic
 
 ApplicationWindow {
     id: window
     readonly property real jubileeFieldPhase: ambientBackdrop.fieldPhase
+    readonly property real jubileeFieldPulse: ambientBackdrop.fieldPulse
+    readonly property string jubileeFieldTint: ambientBackdrop.fieldTint
+    readonly property bool photonicReferenceActive: ambientBackdrop.photonicReferenceActive
     visible: true
     width: 1540
     height: 980
@@ -46,6 +50,23 @@ ApplicationWindow {
     }
 
     property var jubileeVisualSettings: JubileeReference.sanitizeVisual(visualSettingsStore.values)
+    readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
+        && jubileeVisualSettings.sculptedAnatomy === true
+    readonly property bool semanticColorEnabled: bridge.appearanceTheme === "jubilee"
+        && jubileeVisualSettings.semanticChoreography === true && jubileeVisualSettings.stateReactive
+    readonly property var semanticActivity: {
+        const activity = Semantic.classify(bridge.events, {
+            mode: bridge.mode, running: bridge.running || bridge.goalRuntimeRunning,
+            terminal: bridge.terminalBusy, search: bridge.exploreSearchBusy,
+            connected: bridge.connected, status: bridge.lastRunStatus
+        })
+        const evidence = agentEvidenceStore.current
+        const phase = organismState
+        const live = ["thinking", "exploring", "executing", "verifying"].indexOf(phase) >= 0
+        return Object.assign({}, activity, {phase: phase,
+            activity: !live || evidence.demo ? "neutral" : phase === "verifying" ? "verification" : activity.activity,
+            demo: evidence.demo === true})
+    }
     readonly property bool materialDesign: bridge.appearanceTheme === "jubilee"
         && (jubileeVisualSettings.materialDesign === true || jubileeVisualSettings.profile === "focus")
     property string activeWorkspaceTab: activePage === "files" ? "code"
@@ -390,6 +411,8 @@ ApplicationWindow {
 
         if (kind === "error")
             return "attention"
+        if (runtimeIsActive && /verify|verif|review|run_tests|pytest|check(?:ing|s|\b)/.test(eventText))
+            return "verifying"
         if (bridge.terminalBusy)
             return "executing"
         if (bridge.exploreSearchBusy)
@@ -430,13 +453,17 @@ ApplicationWindow {
         if (organismState === "attention") return 0.78
         if (organismState === "executing")
             return 0.66 + Math.min(0.3, Number(bridge.progressPercent || 0) / 350)
+        if (organismState === "verifying") return 0.60
         if (organismState === "exploring") return 0.68
         if (organismState === "thinking") return 0.52
         if (organismState === "completed") return 0.27
         if (organismState === "dormant") return 0.06
         return bridge.terminalReady ? 0.22 : 0.14
     }
-    readonly property color organismAccent: organismState === "attention" ? themeTokens.red
+    readonly property color organismAccent: semanticColorEnabled && semanticActivity.activity !== "neutral"
+        ? Qt.color(Semantic.signature(semanticActivity.activity).tint)
+        : organismState === "attention" ? themeTokens.red
+        : organismState === "verifying" ? themeTokens.aqua
         : organismState === "executing" ? themeTokens.amber
         : organismState === "exploring" ? themeTokens.cobalt
         : organismState === "thinking" ? themeTokens.lilac
@@ -447,6 +474,7 @@ ApplicationWindow {
     readonly property color organismSecondary: organismState === "attention" ? themeTokens.amber
         : organismState === "executing" ? themeTokens.aqua
         : organismState === "exploring" ? themeTokens.lilac
+        : organismState === "verifying" ? themeTokens.cobalt
         : organismState === "thinking" ? themeTokens.cobalt
         : organismState === "completed" ? themeTokens.aqua
         : themeTokens.mist
@@ -457,6 +485,7 @@ ApplicationWindow {
             thinking: window.tr("РАЗМЫШЛЕНИЕ", "THINKING"),
             exploring: window.tr("ИССЛЕДОВАНИЕ", "EXPLORING"),
             executing: window.tr("ВЫПОЛНЕНИЕ", "EXECUTING"),
+            verifying: window.tr("ПРОВЕРКА", "VERIFYING"),
             completed: window.tr("ГОТОВО", "COMPLETE"),
             attention: window.tr("ВНИМАНИЕ", "ATTENTION")
         }
@@ -469,6 +498,7 @@ ApplicationWindow {
             thinking: "thinking",
             exploring: "research",
             executing: "working",
+            verifying: "checking",
             completed: "done",
             attention: "attention"
         }
@@ -1439,7 +1469,10 @@ ApplicationWindow {
         motionEnabled: bridge.motionEnabled
         visualSettings: window.jubileeVisualSettings
         workMode: window.activePage
-        typing: taskComposer.inputField.activeFocus
+        typing: taskComposer.visible && taskComposer.inputField.activeFocus
+        reading: window.activePage === "forge" && forgePage.readingTranscript
+        organismState: window.organismState
+        semanticActivity: window.semanticActivity
     }
 
     ColumnLayout {

@@ -1,0 +1,38 @@
+# QML visual convergence — phase 1
+
+Base: Wave 6, 01dabe14c27c1c7b24480bca630264eb978bd73e.
+
+The active shell previously kept the reference HTML, adapter and ANIMA modules
+as data, while LivingField and LivingCore used only the R10 native paths.
+This change reconnects the original reference renderer to the actual desktop
+scene, without replacing the Wave 6 shell, provider settings, evidence store,
+or navigation.
+
+- Jubilee Auto now tries the optional local Qt WebEngine renderer on hardware
+  desktop launches. QML and Canvas remain explicit alternatives; missing or
+  failed WebEngine retains the existing fallback. Headless/standalone QML
+  probes do not initialize it.
+- HARMONIA is visible in Studio. New settings enable the restored options;
+  explicit persisted values are respected. Apply Harmonia to existing profiles
+  if they kept the disabled flags.
+- The snapshot uses real panel rectangles, reading masks, current phase and
+  Wave 6 node states, with demo evidence excluded from active links. Lifecycle
+  transfer marks are not reconstructed here.
+- ANIMA's original projected filaments are reconnected to the semantic phase
+  and clock. The old logo is reduced inside the sculpted core.
+- TEMPO and full MATERIA integration are not restored in this pass.
+- A QML contract test checks the actual snapshot, renderer gating and preset.
+  Native rendering, performance and pixel parity still require acceptance on
+  a desktop with Qt WebEngine. No browser mockup is offered as native evidence.
+
+## Windows acceptance
+
+1. Update main, start via start.bat, choose Jubilee and Harmonia in Studio.
+2. In Settings check Graphics renderer: Reference · WebGL2 · HDR or
+   Reference · Canvas 2D. If the reference fails, the label reports fallback.
+   Choose renderer qml or canvas to explicitly return to the original native path.
+3. Check agent catalog vs live execution, text masks, verification, reduced
+   motion, input and popup interactions, and resize. Compare screenshots of
+   the actual running window, not a separate HTML shell.
+
+No provider credentials, runtime permissions or project data are migrated.

@@ -19,12 +19,15 @@ var defaults = {
     spectralBalance: 60, tessellation: 100
 }
 
-// Preserve old data-only contracts; the current shell does not advertise
-// the legacy modules unless their runtime wiring is restored.
-var legacyKeys = ["semanticChoreography", "aureaComposition", "smartComposition",
-    "sculptedAnatomy", "temporalDesign", "materialDesign", "spatialMorph",
-    "luxOptics", "harmonia"]
-for (const key of legacyKeys) defaults[key] = false
+// Restored reference-field and ANIMA controls. Keep the remaining
+// legacy data contracts hidden until their full shell wiring is restored.
+var restoredKeys = ["semanticChoreography", "aureaComposition", "smartComposition",
+    "sculptedAnatomy", "spatialMorph", "luxOptics", "harmonia"]
+var legacyKeys = ["temporalDesign", "materialDesign"]
+for (const key of restoredKeys.concat(legacyKeys)) defaults[key] = false
+// New profiles use the original reference physics and the coordinated design.
+// Explicit saved values, including disabled animation and renderer choice, survive.
+for (const key of restoredKeys) defaults[key] = true
 
 var qualities = {
     eco: { fibers: 18, steps: 64, particles: 15, dpr: 1, fps: 20 },
@@ -71,13 +74,15 @@ var sections = [
     { key: "behavior", ru: "Поведение", en: "Behavior",
       keys: ["intensity", "speed", "turbulence", "magnet", "motion", "stateReactive",
           "strata", "signatures", "interactive", "transfers", "contextPhysics",
-          "magnetic", "choreography", "readingCalm"] },
+          "magnetic", "choreography", "semanticChoreography", "aureaComposition",
+          "smartComposition", "sculptedAnatomy", "spatialMorph", "luxOptics", "harmonia", "readingCalm"] },
     { key: "workspace", ru: "Пресеты", en: "Presets", keys: [] },
     { key: "system", ru: "Диагностика", en: "System",
       keys: ["quality", "adaptive", "renderer", "frameBudget", "core3d", "neural"] }
 ]
 
 var studioPresets = [
+    { name: "Harmonia · Unified Atelier", values: { semanticChoreography:true, aureaComposition:true, smartComposition:true, sculptedAnatomy:true, spatialMorph:true, luxOptics:true, harmonia:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Genesis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
     { name: "Genesis Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
     { name: "Apotheosis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 105, flowWidth: 160, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
@@ -135,7 +140,7 @@ function optionValues(key) {
         profile: ["living", "immersive", "focus"],
         quality: ["eco", "balanced", "high"],
         adaptive: ["auto", "calm", "off"],
-        renderer: ["auto", "canvas"],
+        renderer: ["auto", "reference", "reference-canvas", "qml", "canvas"],
         topology: ["adaptive", "ring", "star"],
         palette: ["native", "aurora", "solar", "prism", "custom"]
     }
@@ -161,7 +166,6 @@ var legacyPresets = [
     { name: "Anima · Sculpted Intelligence", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Tempo · Living Sequence", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Materia · Optical Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
-    { name: "Harmonia · Unified Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, luxOptics:true, harmonia:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Lux · Spectral Atelier", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, luxOptics:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Morphos · Living Continuity", values: { aureaComposition:true, smartComposition:true, sculptedAnatomy:true, temporalDesign:true, materialDesign:true, spatialMorph:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Noesis · Semantic Aurora", values: { renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"immersive", adaptive:"auto", intensity:105, flowWidth:145, curvature:108, fiberSilk:118, silkFolds:112, bloom:108, resonance:110, branching:120, readingCalm:105, quality:"balanced" } }
@@ -194,7 +198,7 @@ function sanitizeVisual(values) {
 function applyProfile(current, profile) {
     const next = Object.assign({}, defaults, profile || ({}))
     const previous = sanitizeVisual(current)
-    const preserve = ["theme", "motion", "semanticChoreography", "left", "right", "compact", "ctx", "graphShare"]
+    const preserve = ["theme", "motion", "left", "right", "compact", "ctx", "graphShare"]
     for (const key of preserve) next[key] = previous[key]
     return sanitizeVisual(next)
 }

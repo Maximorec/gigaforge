@@ -53,6 +53,13 @@ Item {
             quality: ["Качество", "Quality"],
             adaptive: ["Адаптация", "Adaptive quality"],
             renderer: ["Рендерер", "Renderer"],
+            semanticChoreography: ["Семантический свет", "Semantic lighting"],
+            aureaComposition: ["Композиция Aurea", "Aurea composition"],
+            smartComposition: ["Адаптивное внимание", "Adaptive attention"],
+            sculptedAnatomy: ["Пластика Anima", "Anima anatomy"],
+            spatialMorph: ["Морфинг Morphos", "Morphos continuity"],
+            luxOptics: ["Оптика Lux", "Lux optics"],
+            harmonia: ["Гармония света", "Light harmony"],
             palette: ["Палитра", "Palette"],
             colorA: ["Цвет A", "Color A"],
             colorB: ["Цвет B", "Color B"],
@@ -135,6 +142,7 @@ Item {
             Repeater {
                 model: [
                     { preset: "Jubilee Focus", label: "Focus" },
+                    { preset: "Harmonia · Unified Atelier", label: "Harmonia" },
                     { preset: "Jubilee Living", label: "Living" },
                     { preset: "Jubilee Prism", label: "Prism" }
                 ]

@@ -39,6 +39,7 @@ Item {
     }
     readonly property bool canFind: visible && bridge.mode === "chat" && !bridge.running && transcript.count > 0
     readonly property bool finding: findBar.opened
+    readonly property bool readingTranscript: visible && transcript.count > 0 && !transcript.atYEnd
     property Item findReturnFocus: null
     property var findAnchor: null
     onSessionIdentityChanged: if (finding) closeFind(false)

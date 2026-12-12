@@ -13,6 +13,21 @@ Item {
     property var visualSettings: ({})
     property string workMode: ""
     property bool typing: false
+    property bool reading: false
+    property string organismState: "awake"
+    property var semanticActivity: ({})
+    property int photonicClickId: 0
+    property var photonicClicks: []
+    // Set by the real Qt launcher, not by isolated QML tests. An unavailable
+    // optional WebEngine module must never prevent the native shell loading.
+    property bool referenceAllowed: typeof referenceWebEngineAvailable !== "undefined" && referenceWebEngineAvailable
+    readonly property bool referenceRequested: themeName === "jubilee"
+        && ["auto", "reference", "reference-canvas"].indexOf(String(setting("renderer", "auto"))) >= 0
+    readonly property bool useReferenceField: referenceLoader.status === Loader.Ready
+        && referenceLoader.item && referenceLoader.item.usable && !referenceLoader.item.failed
+    readonly property real displayPhase: useReferenceField ? referenceLoader.item.referencePhase : phase
+    readonly property real displayPulse: useReferenceField ? referenceLoader.item.referencePulse : phase
+    readonly property string displayTint: useReferenceField ? referenceLoader.item.referenceTint : ""
     readonly property real contextCalm: setting("adaptive", "auto") === "off" ? 1
         : 1 - Math.min(1, Math.max(0, Number(setting("readingCalm", 85)) / 150))
             * (typing ? 0.62 : workMode === "files" || workMode === "settings" ? 0.48
@@ -54,7 +69,12 @@ Item {
         "contextTabs", "topbarNavigationRow", "sidebarPrimaryNavigation", "sidebarProjectNavigation",
         "chatHistoryList", "pageHeading", "overviewLivingCore", "conversationLivingCore", "heroCore",
         "overviewHeroStrip", "taskComposerPanel", "taskComposer", "forgeChatPane", "chatTranscript",
-        "forgeWorkspaceTabs", "forgeTaskProgressStrip", "forgeAgentNetwork"].concat(heroProtectionNames, forgeProtectionNames)
+        "forgeWorkspaceTabs", "forgeTaskProgressStrip", "forgeAgentNetwork",
+        "agentNetworkPanel", "agentNetworkGraph", "agentNetworkCore", "agentNetworkCoreLabel",
+        "agentNetworkHeader", "agentNetworkSummary", "agentNetworkTabs", "forgeConversationHeader",
+        "chatWelcomeHero", "forgeStarterGrid",
+        "agentNetworkNode_0", "agentNetworkNode_1", "agentNetworkNode_2",
+        "agentNetworkNode_3", "agentNetworkNode_4", "agentNetworkNode_5"].concat(heroProtectionNames, forgeProtectionNames)
     function protectedSceneNames() {
         const hero = sceneItemRect("overviewHeroStrip")
         return ["topbarNavigationRow", "sidebarPrimaryNavigation", "sidebarProjectNavigation",
@@ -121,11 +141,12 @@ Item {
         if (identityChanged || key !== sceneTargetGeometryKey) {
             sceneTargetGeometryKey = key
             sceneGeometryRevision++
-            if (!useGpuField) canvasField.requestPaint()
+            if (!useReferenceField && !useGpuField) canvasField.requestPaint()
         }
     }
 
     function requestGpuMaskPaint() {
+        beginSceneRectPass()
         const names = ["pageHeading", "forgeChatPane", "forgeAgentNetwork",
             "contextPane", "taskComposerPanel", "topbarNavigationRow",
             "sidebarPrimaryNavigation", "sidebarProjectNavigation",
@@ -298,6 +319,12 @@ Item {
     function addSceneInteraction(x, y) {
         if (!effectiveMotionEnabled || !setting("interactive", true))
             return
+        if (referenceRequested) {
+            photonicClicks = photonicClicks.concat([{id: ++photonicClickId,
+                x: Math.max(0, Math.min(width, x)), y: Math.max(0, Math.min(height, y)),
+                timestamp: Date.now()}]).slice(-8)
+        }
+        if (useReferenceField) return
         const next = interactions.slice()
         next.push({
             x: Math.max(0, Math.min(width, x)),
@@ -1086,7 +1113,61 @@ Item {
         && GraphicsInfo.api !== GraphicsInfo.Unknown
     // Native multi-window RHI scenes can draw a valid QSB while Qt keeps the
     // status at Uncompiled. Fall back only for an explicit shader error.
-    readonly property bool useGpuField: hardwareRendering
+    function photonicSnapshot() {
+        const rects = ({}), masks = [], colors = [], marks = [], activeAgents = []
+        function convert(r) { return r ? {x:r.x,y:r.y,w:r.width,h:r.height} : null }
+        function map(key, names) {
+            for (const name of names) { const r = convert(sceneItemRect(name)); if (r) { rects[key]=r; return r } }
+            return null
+        }
+        function protect(name, pad) { const r = convert(sceneItemRect(name)); if (r) { r.pad=pad; masks.push(r) } }
+        if (setting("spatialMorph",false)) map("workspace", ["mainWorkspacePane"])
+        map("sidebar", ["chatHistoryPanel"])
+        map("context", ["contextPane"])
+        map("hero", ["overviewHeroStrip", "pageHeading"])
+        map("heroCore", ["heroCore", "overviewLivingCore", "conversationLivingCore"])
+        // On pages without a core no synthetic hero route is created.
+        map("composer", ["taskComposerPanel"])
+        map("chat", ["forgeChatPane"])
+        map("orchestration", ["forgeAgentNetwork", "agentNetworkPanel"])
+        map("graphArea", ["agentNetworkGraph"])
+        map("graphCore", ["agentNetworkCore"])
+        const protectedNames = protectedSceneNames()
+        // Preserve the gutters around large reading surfaces; actual text remains masked.
+        for (const name of protectedNames) {
+            const large = ["chatHistoryPanel", "contextPane", "chatTranscript"].indexOf(name)>=0
+            protect(name, large ? -4 : 2)
+        }
+        for (const name of ["heroCore", "overviewLivingCore", "conversationLivingCore", "agentNetworkCore", "agentNetworkCoreLabel", "agentNetworkHeader", "agentNetworkSummary", "agentNetworkTabs", "forgeConversationHeader", "chatWelcomeHero", "forgeStarterGrid"])
+            protect(name, 3)
+        // The Forge heading itself is not a text mask when its individual labels exist.
+        // Non-chat pages conservatively protect their central body from overlay glare.
+        if (workMode !== "forge" && workMode !== "overview") protect("mainWorkspacePane", -4)
+        for (let i=0;i<6;i++) {
+            const name="agentNetworkNode_"+i, r=map("node"+i,[name])
+            if (!r) { colors.push(null); continue }
+            protect(name, 3)
+            const node=sceneTargets[name]
+            const c=node && node.agentAccent ? String(node.agentAccent) : ""
+            colors.push(/^#[0-9a-fA-F]{6}$/.test(c)?c:null)
+            // Wave 6 exposes the actual run-scoped participant on each node.
+            // Do not infer activity from the catalog or another worker with the same role.
+            if (!semanticActivity.demo && node && node.modelData && node.modelData.state === "running")
+                activeAgents.push(i)
+        }
+        const focusRect = sceneFocusRect()
+        const state = ({dormant:0,awake:0,thinking:1,exploring:2,executing:3,verifying:4,completed:5,attention:6})[organismState]
+        return {version:1,rects:rects,masks:masks,colors:colors,marks:marks,
+            settings:JubileeReference.sanitizeVisual(visualSettings),
+            renderer:setting("renderer","auto")==="reference-canvas"?"canvas":"auto",
+            state:state===undefined?0:state,view:workMode,typing:typing,reading:reading,smartComposition:setting("smartComposition",false),spatialMorph:setting("spatialMorph",false),luxOptics:setting("luxOptics",false),harmonia:setting("harmonia",false),
+            semantic:{activity:semanticActivity.activity || "neutral",family:semanticActivity.family || "neutral",mode:semanticActivity.mode || "",parallel:!!semanticActivity.parallel}, activeAgents:activeAgents, semanticEnabled:setting("semanticChoreography",true), compositionEnabled:setting("aureaComposition",false),
+            motion:effectiveMotionEnabled,active:active&&visible&&windowActive,
+            pointer:{x:pointerX*width,y:pointerY*height,active:pointerStrength>0.02},
+            focus:focusRect?{x:focusRect.centerX-focusRect.width/2,y:focusRect.centerY-focusRect.height/2,w:focusRect.width,h:focusRect.height}:null,
+            clicks:photonicClicks}
+    }
+    readonly property bool useGpuField: !useReferenceField && hardwareRendering
         && setting("renderer", "auto") !== "canvas"
         && gpuField.status !== ShaderEffect.Error
         && gpuFieldComposite.status !== ShaderEffect.Error
@@ -1095,9 +1176,16 @@ Item {
     readonly property vector4d gpuShaderStatusCodes: Qt.vector4d(
         gpuField.status, bloomBlurHorizontal.status,
         bloomBlurVertical.status, gpuFieldComposite.status)
-    readonly property string rendererName: useGpuField ? "Qt Quick GPU · QSB"
+    readonly property string nativeRendererName: useGpuField ? "Qt Quick GPU · QSB"
         : hardwareRendering && setting("renderer", "auto") !== "canvas"
             ? "Canvas 2D · QSB fallback" : "Canvas 2D"
+    readonly property string rendererName: useReferenceField ? referenceLoader.item.rendererName
+        : referenceRequested && referenceAllowed && hardwareRendering && referenceLoader.status !== Loader.Error
+            && (!referenceLoader.item || !referenceLoader.item.failed)
+            ? nativeRendererName + " · reference starting"
+        : referenceRequested && referenceAllowed && hardwareRendering
+            ? nativeRendererName + " · reference unavailable (fallback)"
+        : nativeRendererName
     readonly property real deviceScale: Window.window ? Math.max(1, Window.window.devicePixelRatio) : 1
     readonly property real estimatedPixels: Math.max(1, width * height * deviceScale * deviceScale)
     readonly property real qualityScale: setting("adaptive", "auto") === "off" ? 1.0
@@ -1158,6 +1246,18 @@ Item {
 
     clip: true
     Component.onCompleted: Qt.callLater(root.refreshSceneTargets)
+    Loader {
+        id: referenceLoader
+        objectName: "referencePhotonicLoader"
+        parent: root.Window.window ? root.Window.window.contentItem : root
+        anchors.fill: parent
+        z: 50
+        enabled: false
+        active: root.referenceRequested && root.referenceAllowed && root.hardwareRendering
+        visible: active && status !== Loader.Error && (!item || !item.failed)
+        source: active ? "ReferencePhotonic.qml" : ""
+        onLoaded: { item.fieldHost = root; Qt.callLater(root.refreshSceneTargets) }
+    }
     ShaderEffect {
         id: gpuRouteBase
         objectName: "livingFieldRouteBase"
@@ -1477,7 +1577,7 @@ Item {
         height: Math.max(1, root.height * root.renderScale)
         scale: root.renderScale > 0 ? 1 / root.renderScale : 1
         transformOrigin: Item.TopLeft
-        visible: !root.useGpuField
+        visible: !root.useReferenceField && !root.useGpuField
         z: 2
         renderStrategy: Canvas.Cooperative
         antialiasing: true
@@ -2125,7 +2225,7 @@ Item {
     Timer {
         interval: root.frameInterval
         repeat: true
-        running: root.shouldAnimate
+        running: root.shouldAnimate && !root.useReferenceField
         onTriggered: {
             const now = Date.now()
             const expected = root.frameInterval
@@ -2207,7 +2307,7 @@ Item {
         function onThemeNameChanged() { canvasField.requestPaint() }
         function onPointerStrengthChanged() { canvasField.requestPaint() }
         function onPhaseChanged() {
-            if (!root.useGpuField)
+            if (!root.useReferenceField && !root.useGpuField)
                 canvasField.requestPaint()
         }
     }
@@ -2245,7 +2345,8 @@ Item {
         if (windowActive) Qt.callLater(root.refreshSceneTargets)
     }
     onWorkModeChanged: Qt.callLater(root.refreshSceneTargets)
-    onFieldIntensityChanged: if (!useGpuField) canvasField.requestPaint()
+    onUseReferenceFieldChanged: { resetAdaptiveSampler(); if (!useReferenceField) canvasField.requestPaint() }
+    onFieldIntensityChanged: if (!useReferenceField && !useGpuField) canvasField.requestPaint()
     onRenderScaleChanged: Qt.callLater(root.refreshSceneTargets)
     onWidthChanged: { resetAdaptiveSampler(); Qt.callLater(root.refreshSceneTargets) }
     onHeightChanged: { resetAdaptiveSampler(); Qt.callLater(root.refreshSceneTargets) }

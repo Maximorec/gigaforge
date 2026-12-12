@@ -64,6 +64,10 @@ Window {{
         const sceneRectWarm = field.sceneRect("geometryTarget")
         field.beginSceneRectPass()
         const sceneRectNextPass = field.sceneRect("geometryTarget")
+        field.themeName = "jubilee"
+        field.visualSettings = Reference.applyProfile({{ motion: false }}, Reference.studioPresets[0].values)
+        field.organismState = "verifying"
+        const photo = field.photonicSnapshot()
         const defaults = Reference.defaults
         const ranges = Reference.ranges
         const invalid = []
@@ -89,7 +93,11 @@ Window {{
             sceneRectNewPass: sceneRectCold !== sceneRectNextPass,
             sceneRect: sceneRectCold,
             names: names,
-            invalidPresets: invalid
+            invalidPresets: invalid,
+            referenceRequested: field.referenceRequested,
+            referenceActive: field.useReferenceField,
+            photo: photo,
+            visiblePreset: Reference.studioPresets[0].name
         }})
     }}
 }}
@@ -142,3 +150,20 @@ def test_r10_presets_use_supported_visual_settings(tmp_path: Path) -> None:
     assert "Jubilee Native Signature" in report["names"]
     assert "Jubilee Native Prism" in report["names"]
     assert report["invalidPresets"] == []
+
+
+def test_reference_snapshot_and_visible_harmonia_preset(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+    assert report["visiblePreset"] == "Harmonia · Unified Atelier"
+    assert report["referenceRequested"] is True
+    assert report["referenceActive"] is False  # no WebEngine in this isolated probe
+    photo = report["photo"]
+    assert photo["state"] == 4
+    assert photo["motion"] is False
+    assert photo["semanticEnabled"] is True
+    assert photo["compositionEnabled"] is True
+    assert photo["smartComposition"] is True
+    assert photo["spatialMorph"] is True
+    assert photo["luxOptics"] is True
+    assert photo["harmonia"] is True
+    assert photo["activeAgents"] == []

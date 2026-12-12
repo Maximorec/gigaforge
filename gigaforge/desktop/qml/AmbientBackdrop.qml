@@ -17,9 +17,15 @@ Item {
     property var visualSettings: ({})
     property string workMode: ""
     property bool typing: false
+    property bool reading: false
+    property string organismState: "awake"
+    property var semanticActivity: ({})
 
     readonly property bool animationActive: fieldActive && (!Window.window || Window.window.active)
-    readonly property real fieldPhase: livingField.phase
+    readonly property real fieldPhase: livingField.displayPhase
+    readonly property real fieldPulse: livingField.displayPulse
+    readonly property string fieldTint: livingField.displayTint
+    readonly property bool photonicReferenceActive: livingField.useReferenceField
     readonly property string rendererName: livingField.rendererName
     readonly property int qualityPressure: livingField.loadPressure
     readonly property string qualityState: livingField.qualityState
@@ -95,5 +101,8 @@ Item {
         visualSettings: root.visualSettings
         workMode: root.workMode
         typing: root.typing
+        reading: root.reading
+        organismState: root.organismState
+        semanticActivity: root.semanticActivity
     }
 }
