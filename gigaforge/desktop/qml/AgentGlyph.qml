@@ -9,7 +9,8 @@ Canvas {
     property bool statusMarker: false
     property color statusColor: "#a9bac8"
     readonly property var identity: Anatomy.agentIdentity(agent)
-    readonly property string statusShape: Anatomy.statusKind(agent ? agent.status : "")
+    readonly property string statusShape: agent && typeof agent.state === "string"
+        ? Anatomy.evidenceStatusKind(agent.state) : Anatomy.statusKind(agent ? agent.status : "")
     onPaint: {
         const ctx = getContext("2d")
         ctx.reset()

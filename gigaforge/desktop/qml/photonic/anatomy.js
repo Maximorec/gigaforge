@@ -104,6 +104,18 @@ function agentIdentity(agent) {
     return {kind:kind,color:roleColors[kind]};
 }
 function statusKind(status){var s=String(status||'');if(/^(Ошибка|Есть ошибки|failed|error)$/i.test(s))return 'error';if(/^(Работает|running|working)$/i.test(s))return 'active';if(/^(Завершил|completed|finished)$/i.test(s))return 'done';if(/^(Нет результата|no result)$/i.test(s))return 'no-result';if(/^(В каталоге|Ожидание|idle|pending|waiting|in catalog)$/i.test(s))return 'idle';return 'unknown';}
+// The evidence store's state enum is authoritative, independent of language.
+function evidenceStatusKind(state) {
+    switch(state) {
+    case 'running':return 'active';
+    case 'completed':return 'done';
+    case 'error':return 'error';
+    case 'queued':return 'queued';
+    case 'configured':return 'idle';
+    case 'unknown':return 'no-result';
+    default:return 'unknown';
+    }
+}
 function drawGlyph(ctx,w,h,kind,color) {
     if(w<2||h<2)return;var s=Math.min(w,h),r=s*.41;ctx.save();ctx.translate(w/2,h/2);ctx.scale(r,r);
     ctx.lineWidth=Math.max(.085,1.1/r);ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=color;
@@ -119,5 +131,5 @@ function drawGlyph(ctx,w,h,kind,color) {
     ctx.restore();
 }
 function drawStatus(ctx,w,h,status,color){if(w<2||h<2)return;var r=Math.min(w,h)*.35;ctx.save();ctx.translate(w/2,h/2);ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=Math.max(1,r*.25);ctx.lineCap='round';
-    if(status==='active'){disk(ctx,0,0,r*.72);}else if(status==='error'){ctx.beginPath();ctx.moveTo(-r,-r);ctx.lineTo(r,r);ctx.moveTo(r,-r);ctx.lineTo(-r,r);ctx.stroke();}else if(status==='done'){ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(-r*.25,r*.65);ctx.lineTo(r,-r*.70);ctx.stroke();}else if(status==='no-result'){ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(r,0);ctx.stroke();}else if(status==='unknown'){ctx.beginPath();ctx.moveTo(-r*.55,-r*.45);ctx.quadraticCurveTo(0,-r*1.35,r*.55,-r*.45);ctx.quadraticCurveTo(r*.7,0,0,r*.15);ctx.stroke();disk(ctx,0,r*.68,Math.max(.5,r*.18));}else{ctx.beginPath();ctx.arc(0,0,r*.75,0,TAU);ctx.stroke();}ctx.restore();}
-if(typeof module!=='undefined'&&module.exports)module.exports={anatomyProfile,approach,clockDelta,point,geometry,drawCore,agentIdentity,statusKind,drawGlyph,drawStatus};
+    if(status==='active'){disk(ctx,0,0,r*.72);}else if(status==='error'){ctx.beginPath();ctx.moveTo(-r,-r);ctx.lineTo(r,r);ctx.moveTo(r,-r);ctx.lineTo(-r,r);ctx.stroke();}else if(status==='done'){ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(-r*.25,r*.65);ctx.lineTo(r,-r*.70);ctx.stroke();}else if(status==='queued'){ctx.beginPath();ctx.moveTo(0,-r);ctx.lineTo(r,0);ctx.lineTo(0,r);ctx.lineTo(-r,0);ctx.closePath();ctx.stroke();}else if(status==='no-result'){ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(r,0);ctx.stroke();}else if(status==='unknown'){ctx.beginPath();ctx.moveTo(-r*.55,-r*.45);ctx.quadraticCurveTo(0,-r*1.35,r*.55,-r*.45);ctx.quadraticCurveTo(r*.7,0,0,r*.15);ctx.stroke();disk(ctx,0,r*.68,Math.max(.5,r*.18));}else{ctx.beginPath();ctx.arc(0,0,r*.75,0,TAU);ctx.stroke();}ctx.restore();}
+if(typeof module!=='undefined'&&module.exports)module.exports={anatomyProfile,approach,clockDelta,point,geometry,drawCore,agentIdentity,statusKind,evidenceStatusKind,drawGlyph,drawStatus};

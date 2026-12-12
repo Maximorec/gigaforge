@@ -107,6 +107,38 @@ def _launch():
         assert panel.isVisible() and panel.property("showingConfiguredAgents")
         assert not item("agentNetworkCore").property("active")
         assert not panel.property("animateGraph")
+        # Actual QML geometry: node cards, core, and optional label must not overlap.
+        def bounds(node):
+            return (node.x(), node.y(), node.width(), node.height())
+
+        def separate(a, b):
+            ax, ay, aw, ah = bounds(a)
+            bx, by, bw, bh = bounds(b)
+            return ax + aw <= bx + .01 or bx + bw <= ax + .01 or ay + ah <= by + .01 or by + bh <= ay + .01
+
+        def check_graph_geometry():
+            area = item("agentNetworkGraph")
+            core = item("agentNetworkCore")
+            nodes = [node for node in area.childItems()
+                     if node.objectName().startswith("agentNetworkNode_") and node.isVisible()]
+            assert nodes
+            for i, node in enumerate(nodes):
+                x, y, w, h = bounds(node)
+                assert x >= -.01 and y >= -.01 and x+w <= area.width()+.01 and y+h <= area.height()+.01
+                assert separate(node, core)
+                assert all(separate(node, other) for other in nodes[:i])
+            label = item("agentNetworkCoreLabel")
+            if label.isVisible():
+                assert separate(label, core)
+                assert all(separate(label, node) for node in nodes)
+
+        check_graph_geometry()
+        window.resize(1024, 740)
+        app.processEvents()
+        if panel.isVisible() and item("agentNetworkGraph").isVisible():
+            check_graph_geometry()
+        window.resize(1540, 980)
+        app.processEvents()
         bridge._running = True
         command = {"kind": "command", "data": {"role": "user"}}
         bridge._accept_event(command)
@@ -121,6 +153,7 @@ def _launch():
         assert item("orchestrationParticipants").property("count") == 7
         assert item("orchestrationOutcomes").property("text") == "Outcomes: 1/7"
         assert item("agentNetworkNode_0").property("stateLabel") == "Error"
+        check_graph_geometry()
         assert not panel.property("animateGraph")  # Reduced motion, even while running.
         assert panel.property("pageCount") > 1
         press("agentNetworkNextPage")

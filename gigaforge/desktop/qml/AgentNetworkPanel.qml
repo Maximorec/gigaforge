@@ -3,6 +3,8 @@ import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import "AgentEvidence.js" as Evidence
+import "photonic/composition.js" as Composition
+import "photonic/anatomy.js" as Anatomy
 
 Item {
     id: root
@@ -38,6 +40,13 @@ Item {
     readonly property bool animateGraph: bridge.motionEnabled && root.visible && root.activeView === "graph"
         && root.host.jubileeVisualSettings.motion !== false
         && root.graphParticipants.some(function(agent) { return agent.state === "running" })
+    // The global reference field owns the moving photonic connections when
+    // available. The native graph retains restrained structural links.
+    readonly property bool referenceGraph: !!host && host.photonicReferenceActive === true
+        && host.jubileeVisualSettings.neural !== false
+    readonly property bool nativeGraphMotion: animateGraph && !referenceGraph
+    readonly property var graphLayout: Composition.graphPlan(networkArea.width, networkArea.height,
+        graphParticipants.length, densityScale)
     readonly property var planItems: {
         const steps = evidence.plan ? evidence.plan.plan : boundary < 0 && !evidence.demo ? bridge.lastSteps : []
         return (steps || []).map(function(step) {
@@ -85,19 +94,9 @@ Item {
 
     function tr(ru, en) { return bridge.language === "en" ? en : ru }
 
-    function pointFor(index, count, areaWidth, areaHeight) {
-        let slot
-        if (count <= 1) {
-            slot = [0.50, 0.17]
-        } else if (count === 2) {
-            slot = index === 0 ? [0.24, 0.48] : [0.76, 0.48]
-        } else if (count === 3) {
-            slot = [[0.50, 0.16], [0.23, 0.76], [0.77, 0.76]][index]
-        } else {
-            slot = [[0.50, 0.14], [0.20, 0.39], [0.80, 0.39],
-                    [0.20, 0.68], [0.80, 0.68], [0.50, 0.88]][index % 6]
-        }
-        return Qt.point(areaWidth * slot[0], areaHeight * slot[1])
+    function pointFor(index) {
+        const p = graphLayout.positions[index]
+        return p ? Qt.point(p[0], p[1]) : Qt.point(networkArea.width/2, networkArea.height/2)
     }
 
     ThemeTokens {
@@ -314,11 +313,12 @@ Item {
                             ctx.beginPath()
                             ctx.ellipse(cx, cy, orbitX * factor, orbitY * factor,
                                 tilt, 0, Math.PI * 2)
-                            ctx.globalAlpha = orbit === 0 ? 0.20 : 0.14
+                            ctx.globalAlpha = root.referenceGraph ? 0.08 : orbit === 0 ? 0.20 : 0.14
                             ctx.strokeStyle = orbitGradient
                             ctx.lineWidth = 1.1
                             ctx.stroke()
 
+                            if (!root.nativeGraphMotion) continue
                             const angle = root.flowPhase * Math.PI * 2 + orbit * Math.PI
                             const localX = Math.cos(angle) * orbitX * factor
                             const localY = Math.sin(angle) * orbitY * factor
@@ -333,7 +333,7 @@ Item {
 
                         for (let index = 0; index < root.graphParticipants.length && index < 6; index++) {
                             const agent = root.graphParticipants[index] || ({})
-                            const point = root.pointFor(index, Math.min(root.graphParticipants.length, 6), width, height)
+                            const point = root.pointFor(index)
                             const deltaX = point.x - cx
                             const deltaY = point.y - cy
                             const distance = Math.max(1, Math.hypot(deltaX, deltaY))
@@ -355,12 +355,14 @@ Item {
                                 ctx.moveTo(cx, cy)
                                 ctx.bezierCurveTo(c1x, c1y, c2x, c2y, point.x, point.y)
                                 ctx.strokeStyle = gradient
-                                ctx.globalAlpha = strand === 0 ? 0.72 : 0.28
+                                ctx.globalAlpha = root.referenceGraph ? (strand === 0 ? 0.22 : 0.07)
+                                    : agent.state === "running" ? (strand === 0 ? 0.72 : 0.28)
+                                    : (strand === 0 ? 0.38 : 0.13)
                                 ctx.lineWidth = strand === 0 ? 1.35 : 0.86
                                 ctx.stroke()
                             }
 
-                            if (agent.state !== "running")
+                            if (agent.state !== "running" || !root.nativeGraphMotion)
                                 continue
                             const progress = (root.flowPhase + index * 0.173) % 1
                             const inverse = 1 - progress
@@ -393,6 +395,9 @@ Item {
                         target: root
                         function onGraphParticipantsChanged() { networkLinks.requestPaint() }
                         function onActiveViewChanged() { networkLinks.requestPaint() }
+                        function onGraphLayoutChanged() { networkLinks.requestPaint() }
+                        function onReferenceGraphChanged() { networkLinks.requestPaint() }
+                        function onNativeGraphMotionChanged() { networkLinks.requestPaint() }
                     }
                     Connections {
                         target: tokens
@@ -404,7 +409,7 @@ Item {
                 Timer {
                     interval: 48
                     repeat: true
-                    running: root.animateGraph
+                    running: root.nativeGraphMotion
                     onTriggered: {
                         root.flowPhase = (root.flowPhase + 0.018) % 1
                         networkLinks.requestPaint()
@@ -415,7 +420,7 @@ Item {
                     id: networkCore
                     objectName: "agentNetworkCore"
                     anchors.centerIn: parent
-                    width: Math.min(118 * root.densityScale, parent.width * (root.graphParticipants.length > 3 ? 0.21 : 0.28), parent.height * 0.38)
+                    width: root.graphLayout.coreSize
                     height: width
                     visible: root.graphParticipants.length > 0
                     active: root.evidence.counts.running > 0
@@ -426,10 +431,14 @@ Item {
                     secondary: root.host.organismSecondary
                 }
                 Column {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: parent.height * 0.5 + networkCore.height * 0.58
+                    id: coreLabel
+                    objectName: "agentNetworkCoreLabel"
+                    readonly property var placement: Composition.graphLabel(root.graphLayout,
+                        networkArea.width, networkArea.height, implicitWidth, implicitHeight, 4 * root.densityScale)
+                    x: placement.x
+                    y: placement.y
                     spacing: 1
-                    visible: root.graphParticipants.length > 0 && parent.height > 260 * root.densityScale
+                    visible: placement.visible
                     Text {
                         text: "GigaCore"
                         color: tokens.ink
@@ -451,19 +460,20 @@ Item {
                     // A count model keeps the focused button alive on every trace update.
                     model: root.graphParticipants.length
                     delegate: Button {
+                        id: agentNode
                         required property int index
                         readonly property var modelData: root.graphParticipants[index]
                             || ({id: "", name: "", state: "unknown", trace: []})
                         readonly property color agentAccent: Evidence.ink(modelData.state, tokens)
                         readonly property string stateLabel: Evidence.label(modelData.state, bridge.language)
-                        readonly property point point: root.pointFor(
-                            index, Math.min(root.graphParticipants.length, 6), networkArea.width, networkArea.height)
+                        readonly property point point: root.pointFor(index)
+                        readonly property var identity: Anatomy.agentIdentity(modelData)
+                        readonly property bool sculpted: root.host.sculptedAnatomy === true
                         objectName: "agentNetworkNode_" + index
-                        width: Math.min(164 * root.densityScale, networkArea.width * 0.47,
-                                        Math.max(112 * root.densityScale, networkArea.width * 0.38))
-                        height: 45 * root.densityScale
-                        x: Math.max(2, Math.min(networkArea.width - width - 2, point.x - width / 2))
-                        y: Math.max(2, Math.min(networkArea.height - height - 2, point.y - height / 2))
+                        width: root.graphLayout.nodeWidth
+                        height: root.graphLayout.nodeHeight
+                        x: point.x - width / 2
+                        y: point.y - height / 2
                         Accessible.name: modelData.name + " · " + stateLabel + " · " + root.host.agentRoleLabel(modelData)
                         Accessible.description: modelData.trace.length ? Evidence.detail(modelData.trace[0]) : ""
                         Accessible.selected: root.selectedAgentId === modelData.id
@@ -490,17 +500,25 @@ Item {
                             anchors.rightMargin: 7 * root.densityScale
                             spacing: 6 * root.densityScale
                             Rectangle {
-                                visible: networkArea.width >= 300 * root.densityScale
-                                Layout.preferredWidth: 25 * root.densityScale
-                                Layout.preferredHeight: 25 * root.densityScale
+                                visible: agentNode.width >= 104 * root.densityScale && agentNode.height >= 28 * root.densityScale
+                                Layout.preferredWidth: Math.min(25 * root.densityScale, agentNode.height - 6)
+                                Layout.preferredHeight: Layout.preferredWidth
                                 radius: width / 2
-                                color: Qt.rgba(parent.parent.agentAccent.r,
-                                    parent.parent.agentAccent.g, parent.parent.agentAccent.b, 0.15)
-                                border.color: parent.parent.agentAccent
+                                readonly property color roleInk: agentNode.sculpted
+                                    ? Qt.color(agentNode.identity.color) : agentNode.agentAccent
+                                color: Qt.rgba(roleInk.r, roleInk.g, roleInk.b, 0.12)
+                                border.color: roleInk
+                                AgentGlyph {
+                                    anchors.fill: parent
+                                    anchors.margins: 3
+                                    visible: agentNode.sculpted
+                                    agent: agentNode.modelData
+                                }
                                 Text {
+                                    visible: !agentNode.sculpted
                                     anchors.centerIn: parent
                                     text: String(modelData.name || "?").slice(0, 1).toUpperCase()
-                                    color: parent.parent.parent.agentAccent
+                                    color: agentNode.agentAccent
                                     font.family: tokens.display
                                     font.pixelSize: Math.round(10 * root.host.textScale)
                                     font.bold: true
@@ -528,11 +546,20 @@ Item {
                                     Layout.fillWidth: true
                                 }
                             }
+                            AgentGlyph {
+                                visible: agentNode.sculpted && agentNode.width >= 65 * root.densityScale
+                                Layout.preferredWidth: 13 * root.densityScale
+                                Layout.preferredHeight: 13 * root.densityScale
+                                agent: agentNode.modelData
+                                statusMarker: true
+                                statusColor: agentNode.agentAccent
+                            }
                             Rectangle {
+                                visible: !agentNode.sculpted && agentNode.width >= 65 * root.densityScale
                                 Layout.preferredWidth: 5 * root.densityScale
                                 Layout.preferredHeight: 5 * root.densityScale
                                 radius: width / 2
-                                color: parent.parent.agentAccent
+                                color: agentNode.agentAccent
                             }
                         }
                     }

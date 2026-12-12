@@ -18,3 +18,6 @@ const vm=require('node:vm'),fs=require('node:fs');const ctx=vm.createContext({})
 assert.equal(ctx.sanitizeVisual({sculptedAnatomy:'true'}).sculptedAnatomy,false);
 const preset=ctx.builtPresets.find(x=>x.name.startsWith('Anima'));const p=ctx.applyProfile({motion:false,left:283,right:325},preset.values);assert.equal(p.sculptedAnatomy,true);assert.equal(p.smartComposition,true);assert.equal(p.motion,false);assert.equal(p.left,283);assert.equal(p.right,325);assert.equal(ctx.applyProfile(p,ctx.builtPresets[0].values).sculptedAnatomy,false);
 console.log(`PASS ${samples} projected segments, ${geometries} closed geometry samples, phase delta and 14 catalog roles, independent status and profile tests`);
+
+for(const [state,shape] of Object.entries({running:'active',completed:'done',error:'error',queued:'queued',configured:'idle',unknown:'no-result',demo:'unknown'}))assert.equal(A.evidenceStatusKind(state),shape);
+assert.equal(A.evidenceStatusKind('future-state'),'unknown');

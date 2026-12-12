@@ -1,6 +1,6 @@
 /* Node unit tests for the exact shared production composition math. */
 const assert=require('node:assert/strict');
-const {rhythm,heroPlan,graphPlan,routeHierarchy,compositionApproach}=require('../gigaforge/desktop/qml/photonic/composition.js');
+const {rhythm,heroPlan,graphPlan,graphLabel,routeHierarchy,compositionApproach}=require('../gigaforge/desktop/qml/photonic/composition.js');
 let checks=0;
 for(const w of [360,430,480,620,740,960,1280,1920])for(const scale of [.8,1,1.3,1.5])for(const text of [1,1.25,1.5,2]){
   const p=heroPlan(w,scale,text),r=rhythm(w,scale);
@@ -33,3 +33,22 @@ assert.equal(applied.aureaComposition,true);assert.equal(applied.motion,false);a
 assert.equal(profile.visualSnapshot(applied).aureaComposition,true);
 assert.equal(profile.applyProfile(applied,profile.builtPresets.find(p=>p.name==='Noesis · Semantic Aurora').values).aureaComposition,false);
 console.log('PASS profile opt-in, validation, legacy return and preserved motion/panel settings');
+
+// Exercise actual compact graph dimensions, including the native label.
+let labels=0;
+for(const w of [120,180,240,300,360,480,720,1440])for(const h of [90,125,160,200,260,310,480,720])for(const scale of [.75,1,1.3,1.5])for(let n=0;n<=6;n++)for(const text of [.85,1,1.5,2]){
+    const p=graphPlan(w,h,n,scale), lw=64*text,lh=27*text,gap=4*scale;
+    const label=graphLabel(p,w,h,lw,lh,gap);
+    for(let i=0;i<n;i++){
+        const [x,y]=p.positions[i];
+        assert(x-p.nodeWidth/2>=-1e-8&&x+p.nodeWidth/2<=w+1e-8&&y-p.nodeHeight/2>=-1e-8&&y+p.nodeHeight/2<=h+1e-8);
+        assert(Math.abs(x-w/2)>=(p.nodeWidth+p.coreSize)/2-1e-8||Math.abs(y-h/2)>=(p.nodeHeight+p.coreSize)/2-1e-8);
+        for(let j=0;j<i;j++)assert(Math.abs(x-p.positions[j][0])>=p.nodeWidth-1e-8||Math.abs(y-p.positions[j][1])>=p.nodeHeight-1e-8);
+        if(label.visible)assert(label.x+lw+gap<=x-p.nodeWidth/2||label.x>=x+p.nodeWidth/2+gap||label.y+lh+gap<=y-p.nodeHeight/2||label.y>=y+p.nodeHeight/2+gap);
+    }
+    if(label.visible)assert(n&&label.x>=0&&label.x+lw<=w+1e-8&&label.y+lh<=h+1e-8&&label.y>=h/2+p.coreSize/2);
+    labels++;
+}
+assert(graphLabel(graphPlan(480,480,3,1),480,480,64,27,4).visible);
+assert(!graphLabel(graphPlan(120,90,6,1),120,90,128,54,4).visible);
+console.log('PASS '+labels+' compact graph and core label layouts');

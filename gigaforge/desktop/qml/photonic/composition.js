@@ -32,6 +32,20 @@ function graphPlan(width,height,count,scale) {
     var coreSize=Math.max(0,Math.min(120*s,w*.24,h*.28,Math.max(0,w-2*(nodeW+Math.min(8*s,w*.025)))*.80));
     return {positions:positions,nodeWidth:nodeW,nodeHeight:nodeH,coreSize:coreSize,compact:h<310*s||w<350*s};
 }
+// The label is optional at very small sizes. Never let it obscure a node.
+function graphLabel(plan,width,height,labelWidth,labelHeight,gap) {
+    var w=Number(width),h=Number(height),lw=Number(labelWidth),lh=Number(labelHeight);
+    var g=Math.max(0,Number(gap)||0);
+    if(!plan||![w,h,lw,lh,g].every(Number.isFinite)||w<=0||h<=0||lw<=0||lh<=0)
+        return {visible:false,x:0,y:0};
+    var x=(w-lw)/2,y=h/2+plan.coreSize/2+g;
+    var visible=plan.positions.length>0&&x>=0&&y+lh<=h;
+    for(var p of plan.positions){
+        var left=p[0]-plan.nodeWidth/2,top=p[1]-plan.nodeHeight/2;
+        if(x<left+plan.nodeWidth+g&&x+lw+g>left&&y<top+plan.nodeHeight+g&&y+lh+g>top)visible=false;
+    }
+    return {visible:visible,x:x,y:y};
+}
 function routeHierarchy(role, edge, active, typing) {
     // Architectural light, not another activity classifier. Side rails recede;
     // graph activity receives an accent only from actual lifecycle evidence.
@@ -44,7 +58,7 @@ function routeHierarchy(role, edge, active, typing) {
 function compositionApproach(current,target,dt,moving) {
     return moving?current+(target-current)*(1-Math.exp(-3.2*Math.max(0,dt))):target;
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={rhythm,heroPlan,graphPlan,routeHierarchy,compositionApproach};
+if(typeof module!=='undefined'&&module.exports)module.exports={rhythm,heroPlan,graphPlan,graphLabel,routeHierarchy,compositionApproach};
 
 /* FORMA: attention is a composition constraint, never a task classifier.
  * Role budgets are dimensionless gain caps, not photometric measurements. */
