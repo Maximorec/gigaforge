@@ -21,6 +21,7 @@ Item {
     // Set by the real Qt launcher, not by isolated QML tests. An unavailable
     // optional WebEngine module must never prevent the native shell loading.
     property bool referenceAllowed: typeof referenceWebEngineAvailable !== "undefined" && referenceWebEngineAvailable
+    property string referenceFailure: ""
     readonly property bool referenceRequested: themeName === "jubilee"
         && ["auto", "reference", "reference-canvas"].indexOf(String(setting("renderer", "auto"))) >= 0
     readonly property bool useReferenceField: referenceLoader.status === Loader.Ready
@@ -1125,7 +1126,14 @@ Item {
 
     function photonicSnapshot() {
         const rects = ({}), masks = [], colors = [], marks = [], activeAgents = []
-        function convert(r) { return r ? {x:r.x,y:r.y,w:r.width,h:r.height} : null }
+        function convert(r) {
+            if (!r || ![r.x,r.y,r.width,r.height].every(Number.isFinite)
+                    || r.width <= 0 || r.height <= 0) return null
+            // Outward quantization prevents subpixel layout jitter from rebuilding
+            // splines repeatedly, while never shrinking text protection.
+            const x=Math.floor(r.x), y=Math.floor(r.y)
+            return {x:x,y:y,w:Math.ceil(r.x+r.width)-x,h:Math.ceil(r.y+r.height)-y}
+        }
         function map(key, names) {
             for (const name of names) { const r = convert(sceneItemRect(name)); if (r) { rects[key]=r; return r } }
             return null
@@ -1173,7 +1181,7 @@ Item {
             state:state===undefined?0:state,view:workMode,typing:typing,reading:reading,smartComposition:setting("smartComposition",false),spatialMorph:setting("spatialMorph",false),luxOptics:setting("luxOptics",false),harmonia:setting("harmonia",false),
             semantic:{activity:semanticActivity.activity || "neutral",family:semanticActivity.family || "neutral",mode:semanticActivity.mode || "",parallel:!!semanticActivity.parallel}, activeAgents:activeAgents, semanticEnabled:setting("semanticChoreography",true), compositionEnabled:setting("aureaComposition",false),
             motion:effectiveMotionEnabled,active:active&&visible&&windowActive,
-            pointer:{x:pointerX*width,y:pointerY*height,active:pointerStrength>0.02},
+            pointer:pointerStrength>0.02?{x:pointerX*width,y:pointerY*height,active:true}:{x:0,y:0,active:false},
             focus:photonicFocusPayload(focusRect),
             clicks:photonicClicks}
     }
@@ -1193,6 +1201,7 @@ Item {
         : !referenceRequested ? "native-selected"
         : !referenceAllowed ? "webengine-not-initialized"
         : !hardwareRendering ? "qt-software-backend"
+        : referenceFailure.length ? referenceFailure
         : referenceLoader.status === Loader.Error ? "qml-loader-error"
         : referenceLoader.item && referenceLoader.item.failed ? referenceLoader.item.failureReason
         : useReferenceField ? "ready" : "starting"
@@ -1266,12 +1275,23 @@ Item {
         anchors.fill: parent
         z: 50
         enabled: false
-        active: root.referenceRequested && root.referenceAllowed && root.hardwareRendering
+        active: root.referenceRequested && root.referenceAllowed && root.hardwareRendering && !root.referenceFailure.length
         visible: active && status !== Loader.Error && (!item || !item.failed)
         // Keep the native field visible during startup without blending two renderers.
         opacity: root.useReferenceField ? 1 : 0
         source: active ? "ReferencePhotonic.qml" : ""
         onLoaded: { item.fieldHost = root; Qt.callLater(root.refreshSceneTargets) }
+    }
+    Connections {
+        target: referenceLoader.item
+        ignoreUnknownSignals: true
+        function onFailedChanged() {
+            if (referenceLoader.item && referenceLoader.item.failed) {
+                const reason = referenceLoader.item.failureReason
+                // Destroy the failed WebEngine layer, not merely hide it.
+                Qt.callLater(function() { root.referenceFailure = reason })
+            }
+        }
     }
     ShaderEffect {
         id: gpuRouteBase

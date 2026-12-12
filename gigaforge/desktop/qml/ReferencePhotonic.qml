@@ -37,7 +37,7 @@ Item {
     function submit() {
         if (failed || !fieldHost || !loaded) return
         if (pending) {
-            if (++pendingTicks > 100) fail("javascript-timeout")
+            if (++pendingTicks > 40) fail("javascript-timeout")
             return
         }
         const snapshot = fieldHost.photonicSnapshot()
@@ -56,10 +56,10 @@ Item {
             if (failed) return
             try {
                 const report = JSON.parse(String(result))
-                if (report.error) { fail("photonic-render-error"); return }
+                if (report.error) { fail(report.performance && report.performance.halted && report.error === "sustained-render-overload" ? "render-overload" : "photonic-render-error"); return }
                 if (report.ok) {
                     usable = true
-                    rendererName = "Reference · " + report.renderer
+                    rendererName = "Reference · " + report.renderer + (report.performance ? " · " + report.performance.effective : "")
                     referencePhase = Number(report.phase) || 0
                     referencePulse = report.semantic ? Number(report.semantic.pulse) || 0 : referencePhase
                     referenceTint = report.semantic ? String(report.semantic.tint || "") : ""
@@ -103,7 +103,7 @@ Item {
         }
     }
     Timer {
-        interval: 100
+        interval: 150
         repeat: true
         running: !layer.failed
         onTriggered: {

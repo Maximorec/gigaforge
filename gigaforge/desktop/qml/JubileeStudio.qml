@@ -57,7 +57,7 @@ Item {
             Accessible.description: root.tr("Системная настройка уменьшенного движения также действует.", "The global reduced-motion setting still applies.")
         }
         Repeater {
-            model: [{key:"intensity",ru:"Интенсивность света",en:"Light intensity",max:150},
+            model: [{key:"intensity",ru:"Интенсивность света",en:"Light intensity",max:100},
                     {key:"speed",ru:"Скорость движения",en:"Motion speed",max:200}]
             delegate: RowLayout {
                 required property var modelData
@@ -90,22 +90,35 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Text {
-                text: root.tr("Качество", "Quality")
+                text: root.tr("Режим", "Mode")
                 color: tokens.ink2
                 font.pixelSize: Math.round(11 * root.host.textScale)
                 Layout.fillWidth: true
             }
             ComboBox {
-                model: ["eco", "balanced", "high"]
-                currentIndex: Math.max(0, model.indexOf(root.visualSettings.quality))
-                Accessible.name: root.tr("Качество рендеринга", "Rendering quality")
-                onActivated: root.setValue("quality", currentText)
+                textRole: "label"
+                valueRole: "key"
+                model: [
+                    { key:"eco", label:root.tr("Быстрый", "Performance") },
+                    { key:"balanced", label:root.tr("Адаптивный", "Adaptive") },
+                    { key:"high", label:root.tr("Детальный", "Detailed") }
+                ]
+                currentIndex: Math.max(0, ["eco","balanced","high"].indexOf(root.visualSettings.quality))
+                Accessible.name: root.tr("Режим производительности", "Performance mode")
+                onActivated: root.setValue("quality", currentValue)
             }
         }
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
             color: tokens.line
+        }
+        Text {
+            text: root.tr("Быстрый — минимум нагрузки. Адаптивный — баланс. Детальный — больше волокон при достаточной производительности. Все режимы сохраняют одну композицию.", "Performance — lowest load. Adaptive — balance. Detailed — more fibers when performance permits. All modes share one composition.")
+            color: tokens.ink2
+            font.pixelSize: Math.round(10 * root.host.textScale)
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
         }
         Text {
             text: root.tr("Рендерер: ", "Renderer: ") + root.host.graphicsRenderer

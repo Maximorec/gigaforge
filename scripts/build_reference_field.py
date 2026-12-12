@@ -56,8 +56,13 @@ PATCHES = [
     ('if(selected===3&&C)route(', 'if((selected===3||window.GFPhotonicHost?.semanticOn())&&C)route('),
     ('if(selected===4&&G)route(', 'if((selected===4||window.GFPhotonicHost?.semanticOn())&&G)route('),
     ('if(selected===6&&CH&&R)route(', 'if((selected===6||window.GFPhotonicHost?.semanticOn())&&CH&&R)route('),
+    # Desktop-only resource limits; the immutable reference is unchanged.
+    ("this.hdr=!!g.getExtension('EXT_color_buffer_float')&&!!g.getExtension('EXT_float_blend');", "this.hdr=!window.GFPhotonicHost?.safeLdr()&&!!g.getExtension('EXT_color_buffer_float')&&!!g.getExtension('EXT_float_blend');"),
+    ("q.dpr,Math.sqrt(2800000/(W*H))", "q.dpr,Math.sqrt((window.GFPhotonicHost?.pixelBudget()??2800000)/Math.max(1,W*H))"),
+    ("qualities[cfg.quality].dpr,Math.sqrt(2800000/(W*H))", "qualities[cfg.quality].dpr,Math.sqrt((window.GFPhotonicHost?.pixelBudget()??2800000)/Math.max(1,W*H))"),
+    ("c.width=canvas.width;c.height=canvas.height;m.setTransform(dpr,0,0,dpr,0,0);", "if(c.width!==canvas.width||c.height!==canvas.height){c.width=canvas.width;c.height=canvas.height;}m.setTransform(1,0,0,1,0,0);m.clearRect(0,0,c.width,c.height);m.setTransform(dpr,0,0,dpr,0,0);"),
 ]
-SCRIPTS = '<script src="composition.js"></script><script src="semantic.js"></script><script src="morph.js"></script><script src="lux.js"></script><script src="harmonia.js"></script><script src="host-adapter.js"></script>'
+SCRIPTS = '<script src="composition.js"></script><script src="semantic.js"></script><script src="morph.js"></script><script src="lux.js"></script><script src="harmonia.js"></script><script src="host-budget.js"></script><script src="host-adapter.js"></script>'
 
 def build(raw: str) -> str:
     for old,new in PATCHES:

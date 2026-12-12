@@ -127,6 +127,35 @@
     return result.map((a,j)=>a.map((c,i)=>hexMix(c,asHex(paletteLive[(i+j*2)%5]),strength)));
   };
   const originalDraw = draw;
+  const originalFrame = frame;
+  const performanceState = JubileeBudget.create();
+  let hostLastFrame=null, hostMode=JubileeBudget.select(performanceState,"balanced",false);
+  let requestedQuality="balanced";
+  // Snapshot updates mark the scene dirty, but must not defeat the frame cap.
+  // Never run the expensive browser renderer at display-refresh speed.
+  frame = now => {
+    raf=0;
+    if(!visible||performanceState.halted||!snapshot)return;
+    const moving=motionAllowed(), needsFrame=geoPending||dirty||moving;
+    if(!needsFrame)return;
+    hostMode=JubileeBudget.select(performanceState,requestedQuality,!!gpuFailure);
+    if(!JubileeBudget.due(now,hostLastFrame,hostMode,needsFrame,moving)){
+      raf=requestAnimationFrame(frame);return;
+    }
+    const previous=hostLastFrame, before=performance.now();
+    hostLastFrame=now;
+    // Apply the effective quality before allocating textures and drawing.
+    if(cfg.quality!==performanceState.level){cfg.quality=performanceState.level;geoPending=true;}
+    originalFrame(now);
+    const spent=performance.now()-before;
+    if(moving&&previous!==null&&!document.hidden)
+      JubileeBudget.observe(performanceState,spent,now-previous,true,!!gpuFailure);
+    if(failure||performanceState.halted){
+      if(!failure)failure="sustained-render-overload";
+      performanceState.halted=true;visible=false;
+      if(raf)cancelAnimationFrame(raf);raf=0;
+    }
+  };
   const css = document.createElement('style');
   css.textContent = `html,body,#shell{background:transparent!important;margin:0!important;overflow:hidden!important}
     #shell{position:absolute!important;inset:0!important;width:100vw!important;height:100vh!important;min-height:0!important;padding:0!important;display:block!important;isolation:isolate!important}
@@ -198,13 +227,17 @@
       harmonyReport={raw:result.raw,allocated:result.allocated,cap:result.globalCap,groups:result.groups,zeroRoutes:result.suppressed};
     }else{harmonyReport=null;for(const r of routes)r.harmonyGain=1;}
     originalDraw(); luxCanvas=!!(luxLive&&!gpuActive&&cfg.intensity>0&&LuxOptics.scatter(canvas,readMaskCanvas,cfg.bloom>0?luxLive:{...luxLive,near:0,far:0},dpr,effectBudget.optics)); rendered++; failure='';} catch(e) {failure=String(e);cfg.motion=false; console.error(e); } };
-  function report(){return {ok:rendered>0&&!failure,frames:rendered,error:failure,renderer:rendererLabel(),gpuFailure,phase:simTime,geometryBuilds,harmonia:harmonyReport,morph:{enabled:morphOn(),active:morphActive.length,revision:morphRevision,retiring:routes.filter(r=>r.retired).length},lux:luxOn()?{...luxLive,canvasScattering:luxCanvas,mode:gpuActive?'GPU':'SDR'}:null,routes:routes.length,lod:effectiveScale,composition:snapshot?.compositionEnabled?{...compositionGains}:null,attention:smartPlan?{mode:smartPlan.mode,primary:smartPlan.primary,activeCount:smartPlan.activeCount}:null,semantic:semanticOn()?{activity:snapshot.semantic.activity,tint:liveTint,choreo:{...liveChoreo},width:semanticLive.width,transport:clock.transport,pulse:clock.pulse,phaseWeights:[...phaseWeights],agentGains:[...agentGains]}:null};}
+  function report(){return {ok:rendered>0&&!failure,frames:rendered,error:failure,renderer:rendererLabel(),gpuFailure,performance:{requested:requestedQuality,effective:performanceState.level,halted:performanceState.halted,frameMs:frameMetrics.ms},phase:simTime,geometryBuilds,harmonia:harmonyReport,morph:{enabled:morphOn(),active:morphActive.length,revision:morphRevision,retiring:routes.filter(r=>r.retired).length},lux:luxOn()?{...luxLive,canvasScattering:luxCanvas,mode:gpuActive?'GPU':'SDR'}:null,routes:routes.length,lod:effectiveScale,composition:snapshot?.compositionEnabled?{...compositionGains}:null,attention:smartPlan?{mode:smartPlan.mode,primary:smartPlan.primary,activeCount:smartPlan.activeCount}:null,semantic:semanticOn()?{activity:snapshot.semantic.activity,tint:liveTint,choreo:{...liveChoreo},width:semanticLive.width,transport:clock.transport,pulse:clock.pulse,phaseWeights:[...phaseWeights],agentGains:[...agentGains]}:null};}
   window.GFPhotonicHost = {
     update(input) {
+      if(performanceState.halted)return report();
       if(!input || input.version!==1 || !input.rects || !Array.isArray(input.masks)) return {ok:false,error:'invalid geometry snapshot'};
       const nextState=Number.isInteger(input.state)?clamp(input.state,0,6):0;
       const nextSettings=validateVisual({...input.settings,renderer:input.renderer==='canvas'?'canvas':'auto'});
       nextSettings.motion=input.motion===true;
+      requestedQuality=nextSettings.quality;
+      hostMode=JubileeBudget.select(performanceState,requestedQuality,!!gpuFailure);
+      nextSettings.quality=performanceState.level;
       const sk=JSON.stringify(nextSettings),semanticEnabled=input.semanticEnabled===true&&!!input.semantic&&nextSettings.choreography!==false&&nextSettings.stateReactive!==false, gk=JSON.stringify([input.rects,input.spatialMorph===true?null:input.masks,semanticEnabled?null:input.colors,semanticEnabled?null:nextState,semanticEnabled,input.spatialMorph===true,input.harmonia===true,input.harmonia===true?Harmonia.geometrySettings(nextSettings):sk]);
       snapshot=input; hostFocus=input.focus||null;
       hostEdges=Array.from({length:6},(_,i)=>i).filter(i=>validRect(input.rects['node'+i])).map(i=>({from:-1,to:i}));
@@ -226,9 +259,14 @@
       if(first){first=false;last=0;}
       if(input.active===false || !cfg.motion){interactions=[];pointerField.press=0;}
       if(cfg.motion && input.active!==false) for(const click of (input.clicks||[])){if(Number.isFinite(click.id)&&click.id>lastClick && Number.isFinite(click.x)&&Number.isFinite(click.y)){lastClick=click.id;if(!Number.isFinite(click.timestamp)||Date.now()-click.timestamp>1200)continue;pushInteractionRect({cx:click.x,cy:click.y,w:1,h:1},'click',1.05,getStateColor());}}
+      if(input.active===false)hostLastFrame=null;
       wake(); return report();
     },
     report,
+    // Conservative SDR allocation for the embedded desktop compositor.
+    // The standalone immutable reference retains its original HDR behavior.
+    safeLdr:()=>!!snapshot?.harmonia,
+    pixelBudget:()=>snapshot?.harmonia?hostMode.pixels:2800000,
     semanticOn,
     luxSettings:()=>luxOn()?luxLive:null,
     morphRevision:()=>morphRevision,

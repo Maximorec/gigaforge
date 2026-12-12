@@ -173,7 +173,11 @@ var legacyPresets = [
 var builtPresets = legacyPresets.concat(studioPresets)
 
 function factoryVisual() {
-    return sanitizeVisual(Object.assign({}, defaults, studioPresets[0].values))
+    return sanitizeVisual(Object.assign({}, defaults, studioPresets[0].values, {
+        intensity:78, flowWidth:112, bloom:60, aura:48, caustics:20, emissive:32,
+        reflection:36, lightFocus:35, fluid:40, branching:70, microstructure:45,
+        silkFolds:80, memory:35, readingCalm:140, frameBudget:100
+    }))
 }
 
 // Historical presets remain data for compatibility/testing, not modes of the
@@ -188,6 +192,8 @@ function unifiedVisual(values) {
     for (const key of userVisualKeys)
         if (values && Object.prototype.hasOwnProperty.call(values, key))
             next[key] = previous[key]
+    // Cap legacy presentation intensity; keep accessibility and layout intact.
+    next.intensity = Math.min(100, next.intensity)
     return next
 }
 
