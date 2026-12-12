@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+
+_APP = None
+QML_DIR = Path(__file__).parents[1] / "gigaforge" / "desktop" / "qml"
+
+
+def _run_qml_probe(tmp_path: Path) -> dict:
+    global _APP
+
+    try:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQml import QQmlApplicationEngine
+    except ImportError:
+        pytest.skip("PySide6 is required for QML runtime checks")
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if _APP is None:
+        _APP = QGuiApplication.instance() or QGuiApplication([])
+
+    qml_source = f'''import QtQuick
+import QtQuick.Window
+import "{QML_DIR.as_uri()}" as Components
+import "{(QML_DIR / "JubileeReference.js").as_uri()}" as Reference
+
+Window {{
+    id: win
+    width: 800
+    height: 600
+    visible: false
+    property string reportJson: ""
+
+    Item {{
+        id: geometryTarget
+        objectName: "geometryTarget"
+        x: 120
+        y: 80
+        width: 250
+        height: 130
+    }}
+
+    Components.LivingField {{
+        id: field
+        anchors.fill: parent
+        active: false
+        motionEnabled: false
+        visualSettings: ({{ renderer: "canvas", quality: "eco" }})
+    }}
+
+    Component.onCompleted: {{
+        const route = [[10, 20], [90, 40], [170, 15], [250, 50]]
+        const cold = field.sceneRouteGeometry(route, 12)
+        const warm = field.sceneRouteGeometry(route, 12)
+        field.sceneTargets = ({{ geometryTarget: geometryTarget }})
+        field.beginSceneRectPass()
+        const sceneRectCold = field.sceneRect("geometryTarget")
+        const sceneRectWarm = field.sceneRect("geometryTarget")
+        field.beginSceneRectPass()
+        const sceneRectNextPass = field.sceneRect("geometryTarget")
+        const defaults = Reference.defaults
+        const ranges = Reference.ranges
+        const invalid = []
+        const names = []
+        for (let i = 0; i < Reference.builtPresets.length; i++) {{
+            const preset = Reference.builtPresets[i]
+            names.push(preset.name)
+            for (const key in preset.values) {{
+                const value = preset.values[key]
+                if (!(key in defaults))
+                    invalid.push(preset.name + ": unknown " + key)
+                else if (key in ranges && typeof value === "number"
+                        && (value < ranges[key][0] || value > ranges[key][1]))
+                    invalid.push(preset.name + ": out-of-range " + key)
+            }}
+        }}
+        win.reportJson = JSON.stringify({{
+            hits: field.routeGeometryHits,
+            misses: field.routeGeometryMisses,
+            size: field.routeGeometryCacheSize,
+            sameObject: cold === warm,
+            sceneRectSamePass: sceneRectCold === sceneRectWarm,
+            sceneRectNewPass: sceneRectCold !== sceneRectNextPass,
+            sceneRect: sceneRectCold,
+            names: names,
+            invalidPresets: invalid
+        }})
+    }}
+}}
+'''
+    qml_file = tmp_path / "r10_probe.qml"
+    qml_file.write_text(qml_source, encoding="utf-8")
+
+    engine = QQmlApplicationEngine()
+    errors = []
+    engine.warnings.connect(lambda warnings: errors.extend(str(item) for item in warnings))
+    engine.load(QUrl.fromLocalFile(str(qml_file)))
+    roots = engine.rootObjects()
+    assert roots, "QML probe failed to load: " + "\n".join(errors)
+    _APP.processEvents()
+
+    report_json = roots[0].property("reportJson")
+    assert report_json, "QML probe produced no report: " + "\n".join(errors)
+    return json.loads(report_json)
+
+
+def test_canvas_route_geometry_cache_reuses_warm_geometry(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+
+    assert report["hits"] == 1
+    assert report["misses"] == 1
+    assert report["size"] == 1
+    assert report["sameObject"] is True
+
+
+def test_scene_rect_cache_is_scoped_to_render_pass(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+
+    assert report["sceneRectSamePass"] is True
+    assert report["sceneRectNewPass"] is True
+    assert report["sceneRect"] == {
+        "x": 120,
+        "y": 80,
+        "width": 250,
+        "height": 130,
+        "right": 370,
+        "bottom": 210,
+        "centerX": 245,
+        "centerY": 145,
+    }
+
+
+def test_r10_presets_use_supported_visual_settings(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+
+    assert "Jubilee Native Signature" in report["names"]
+    assert "Jubilee Native Prism" in report["names"]
+    assert report["invalidPresets"] == []

@@ -1,0 +1,72 @@
+"""Build the host renderer from the immutable reference and a narrow transport patch.
+The original remains byte-for-byte unchanged. Rebuilding is deterministic.
+Legacy snapshots (no semanticEnabled) retain the original arithmetic/geometry.
+"""
+from pathlib import Path
+import hashlib
+
+ROOT = Path(__file__).resolve().parents[1]
+source = ROOT / 'docs/jubilee/TheReference.html'
+folder = ROOT / 'gigaforge/desktop/qml/photonic'
+
+# Only replace time multiplications that would otherwise teleport photons or
+# rephase a wave when speed changes, plus the conditional state-route allocation.
+# The spline, per-fiber displacement, perspective and optical passes stay intact.
+PATCHES = [
+    ('t*(.19+.04*bh.pulse)', '(.19*t+.04*(window.GFPhotonicHost?.pulseTime(t)??t*bh.pulse))'),
+    ('t*(.44+.08*bh.pulse)', '(.44*t+.08*(window.GFPhotonicHost?.pulseTime(t)??t*bh.pulse))'),
+    ('t*(.18+.04*bh.pulse)', '(.18*t+.04*(window.GFPhotonicHost?.pulseTime(t)??t*bh.pulse))'),
+    ('t*(.62+.10*bh.pulse)', '(.62*t+.10*(window.GFPhotonicHost?.pulseTime(t)??t*bh.pulse))'),
+    ('t*(.78+.16*bh.pulse)', '(.78*t+.16*(window.GFPhotonicHost?.pulseTime(t)??t*bh.pulse))'),
+    ('t*(.018+.022*hash(i+100+r.seed))*bh.pulse*(sig?sig.trail:1)*ch.flow*ch.dir',
+     '(window.GFPhotonicHost?.transportTime(t)??t*bh.pulse*ch.flow*ch.dir)*(.018+.022*hash(i+100+r.seed))*(sig?sig.trail:1)'),
+    ('uTime,uWidth,uSeed,uPower,uWarp,uBeat,uFreq', 'uTime,uWidth,uSeed,uPower,uWarp,uBeat,uPulseTime,uTransport,uFreq'),
+    ('uTime*(.19+.04*uBeat)', '(.19*uTime+.04*uPulseTime)'),
+    ('uTime*(.035+.04*h(i+100.+uSeed))*uFlow*uDir', 'uTransport*(.035+.04*h(i+100.+uSeed))'),
+    ("this.f(p,'uDir',ch.dir);", "this.f(p,'uDir',ch.dir);this.f(p,'uPulseTime',window.GFPhotonicHost?.pulseTime(t)??t*bh.pulse);this.f(p,'uTransport',(window.GFPhotonicHost?.transportTime(t)??t*bh.pulse*ch.flow*ch.dir)*(sig?.trail||1));"),
+    ('gain=Math.min(.9,amount*(1-a.dist/100)*(attentionWeights[p.role]??1))', 'gain=Math.min(.9,amount*(1-a.dist/100)*(attentionWeights[p.role]??1)*(window.GFPhotonicHost?.routeVisibility(a.r)??1))'),
+    # FORMA: the secondary optical passes also respect the spatial budget.
+    ('Math.min(.38,gain*.13)', 'Math.min(.38,gain*.13*(window.GFPhotonicHost?.panelGain(p.role)??1))'),
+    ('Math.min(.76,gain*.42)', 'Math.min(.76,gain*.42*(window.GFPhotonicHost?.panelGain(p.role)??1))'),
+    ('cfg.emissive/150*cfg.optics/150*power*(attentionWeights[p.role]??1)', 'cfg.emissive/150*cfg.optics/150*power*(attentionWeights[p.role]??1)*(window.GFPhotonicHost?.panelGain(p.role)??1)'),
+    ('ctx.globalAlpha=gain*.30;ctx.strokeStyle=g;', 'ctx.globalAlpha=gain*.30*(window.GFPhotonicHost?.panelGain(p.role)??1);ctx.strokeStyle=g;'),
+    ('ctx.globalAlpha=gain*.36;ctx.strokeStyle=sheen;', 'ctx.globalAlpha=gain*.36*(window.GFPhotonicHost?.panelGain(p.role)??1);ctx.strokeStyle=sheen;'),
+    ('Math.min(.9,power*p*calm*(attentionWeights[a.r.role]??1))', 'Math.min(.9,power*p*calm*(attentionWeights[a.r.role]??1)*(window.GFPhotonicHost?.smartRouteGain(a.r)??1))'),
+    ('(window.GFPhotonicHost?.routeVisibility(a.r)??1));if(gain<.02)', '(window.GFPhotonicHost?.routeVisibility(a.r)??1)*(window.GFPhotonicHost?.panelGain(p.role)??1));if(gain<.02)'),
+    # HARMONIA: one final Canvas mask, including the architectural outlines.
+    ("ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=1;ctx.drawImage(readMaskCanvas,0,0,W,H);ctx.globalCompositeOperation=cfg.theme", "if(!window.GFPhotonicHost?.unifiedMask()){ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=1;ctx.drawImage(readMaskCanvas,0,0,W,H);}ctx.globalCompositeOperation=cfg.theme"),
+    ("ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;framePalette=null;}", "if(window.GFPhotonicHost?.unifiedMask()){ctx.globalCompositeOperation='destination-out';ctx.globalAlpha=1;ctx.drawImage(readMaskCanvas,0,0,W,H);}ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;framePalette=null;}"),
+    ("const r=routes[row],agent=r.kind==='agent',steps=routeSteps19(r,q.steps),running=this.uniforms", "const r=routes[row];if(window.GFPhotonicHost?.skipRoute(r))continue;const agent=r.kind==='agent',steps=routeSteps19(r,q.steps),running=this.uniforms"),
+        ("for(const r of routes){if(!r.policies)r.policies=", "for(const r of routes){if(window.GFPhotonicHost?.skipRoute(r)){r.forces=zeroForces;continue;}if(!r.policies)r.policies="),
+        # MORPH: update only the spline texture during a spatial transition.
+    ('this.routeRef=routes;this.forceWasActive=true;', 'this.routeRef=routes;this.morphRevision=window.GFPhotonicHost?.morphRevision()??0;this.forceWasActive=true;'),
+    # Masks have their own lifetime: scrolling text must not rebuild spline textures.
+    ('this.tex(this.force,g.RGBA32F,257,n,g.RGBA,g.FLOAT,this.forceData);const c=this.maskCanvas', 'this.tex(this.force,g.RGBA32F,257,n,g.RGBA,g.FLOAT,this.forceData);}if(this.maskRef!==masks){this.maskRef=masks;const c=this.maskCanvas'),
+    ('  const forceActive=routes.some', '  const revision=window.GFPhotonicHost?.morphRevision()??0;if(this.morphRevision!==revision){const a=new Float32Array(257*n*4);routes.forEach((r,i)=>r.base.forEach((b,j)=>a.set(b,(i*257+j)*4)));g.bindTexture(g.TEXTURE_2D,this.base);g.texSubImage2D(g.TEXTURE_2D,0,0,0,257,n,g.RGBA,g.FLOAT,a);this.morphRevision=revision;}\n  const forceActive=routes.some'),
+    ('uniform sampler2D src;uniform vec2 delta;uniform int extract;vec4 tap(vec2 p){vec4 c=texture(src,p);if(extract==1){', 'uniform sampler2D src,luxMask;uniform vec2 delta;uniform int extract,luxProtect;vec4 tap(vec2 p){vec4 c=texture(src,p);if(extract==1){if(luxProtect==1)c*=1.-texture(luxMask,vec2(p.x,1.-p.y)).r;'),
+    ("this.i(p,'extract',1);g.drawArrays(g.TRIANGLES,0,3);", "this.i(p,'extract',1);this.i(p,'luxProtect',lux?1:0);this.bind(p,'luxMask',this.mask,1);g.drawArrays(g.TRIANGLES,0,3);"),
+    ('uniform sampler2D scene,bloom,maskTex;uniform vec2 pixel;uniform float glow,glass,time;', 'uniform sampler2D scene,bloom,maskTex,wideBloom;uniform vec2 pixel;uniform float glow,glass,time,luxExposure,luxWide;uniform int luxEnabled;'),
+    ('if(glow>0.)c+=texture(bloom,uv).rgb*glow;float peak=', 'if(glow>0.)c+=texture(bloom,uv).rgb*glow;if(luxEnabled==1&&luxWide>0.)c+=texture(wideBloom,uv).rgb*luxWide;float peak='),
+    ('float energy=1.-exp(-peak*1.35);vec3 hue=c/max(peak,.0001);vec3 rgb=pow(clamp(hue,0.,1.),vec3(.72))*energy;', 'float energy=1.-exp(-peak*1.35*(luxEnabled==1?luxExposure:1.));vec3 hue=c/max(peak,.0001);vec3 rgb=pow(clamp(hue,0.,1.),vec3(luxEnabled==1?.85:.72))*energy;'),
+    ('const [scene,halfA,halfB]=this.targets;this.targetBind(scene);', 'const [scene,halfA,halfB]=this.targets;const lux=window.GFPhotonicHost?.luxSettings();const wide=!!lux&&cfg.bloom>0&&effectBudget.optics>.40;if(wide&&this.targets.length===3){this.targets.push(this.target(Math.max(1,scene.w>>2),Math.max(1,scene.h>>2)));this.targets.push(this.target(Math.max(1,scene.w>>2),Math.max(1,scene.h>>2)));}this.targetBind(scene);'),
+    ('  this.targetBind(null);const c=this.composite;', "  if(wide){const [a,b]=this.targets.slice(3);const p=this.blur;this.use(p);this.targetBind(a);this.bind(p,'src',halfB.t,0);this.v(p,'delta',2.2/a.w,0);this.i(p,'extract',0);g.drawArrays(g.TRIANGLES,0,3);this.targetBind(b);this.bind(p,'src',a.t,0);this.v(p,'delta',0,2.2/a.h);g.drawArrays(g.TRIANGLES,0,3);}\n  this.targetBind(null);const c=this.composite;"),
+    ("this.f(c,'glow',effectBudget.optics>.18?cfg.bloom/100*.75*effectBudget.optics:0);", "this.i(c,'luxEnabled',lux?1:0);this.f(c,'luxExposure',lux?.exposure??1);this.bind(c,'wideBloom',wide?this.targets[4].t:halfB.t,3);this.f(c,'luxWide',wide?lux.far*effectBudget.optics*1.8:0);this.f(c,'glow',cfg.bloom>0&&effectBudget.optics>.18?(lux?lux.near*2:cfg.bloom/100*.75)*effectBudget.optics:0);"),
+    ('if(selected===1)route(', 'if(selected===1||window.GFPhotonicHost?.semanticOn())route('),
+    ('if(selected===2&&R)route(', 'if((selected===2||window.GFPhotonicHost?.semanticOn())&&R)route('),
+    ('if(selected===3&&C)route(', 'if((selected===3||window.GFPhotonicHost?.semanticOn())&&C)route('),
+    ('if(selected===4&&G)route(', 'if((selected===4||window.GFPhotonicHost?.semanticOn())&&G)route('),
+    ('if(selected===6&&CH&&R)route(', 'if((selected===6||window.GFPhotonicHost?.semanticOn())&&CH&&R)route('),
+]
+SCRIPTS = '<script src="composition.js"></script><script src="semantic.js"></script><script src="morph.js"></script><script src="lux.js"></script><script src="harmonia.js"></script><script src="host-adapter.js"></script>'
+
+def build(raw: str) -> str:
+    for old,new in PATCHES:
+        assert raw.count(old)==1, f'Unexpected reference patch anchor: {old}'
+        raw=raw.replace(old,new,1)
+    assert raw.count('</body></html>')==1
+    return raw.replace('</body></html>',SCRIPTS+'</body></html>',1)
+
+if __name__ == '__main__':
+    raw=source.read_bytes()
+    (folder/'reference-field.html').write_bytes(build(raw.decode('utf-8')).encode('utf-8'))
+    print('Immutable reference SHA256:',hashlib.sha256(raw).hexdigest())

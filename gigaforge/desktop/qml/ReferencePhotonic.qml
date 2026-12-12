@@ -1,0 +1,106 @@
+import QtQuick
+import QtWebEngine
+
+// Optional local-only renderer. Do not import QtWebEngine in LivingField itself:
+// absence of the module must not prevent the native workspace from starting.
+Item {
+    id: layer
+    property var fieldHost: null
+    property bool usable: false
+    property bool failed: false
+    property bool loaded: false
+    property bool pending: false
+    property int pendingTicks: 0
+    property int startupTicks: 0
+    property string rendererName: "Reference · starting"
+    property real referencePhase: 0
+    property real referencePulse: 0
+    property string referenceTint: ""
+    property string compositionFocus: ""
+    property string compositionMode: ""
+    property var compositionGains: ({})
+    property var harmoniaStats: null
+    property int staticPolls: 0
+    property real referenceLod: 1
+    property string lastSnapshot: ""
+    enabled: false
+    focus: false
+
+    function submit() {
+        if (failed || !fieldHost || !loaded) return
+        if (pending) {
+            if (++pendingTicks > 100) { failed = true; usable = false }
+            return
+        }
+        const snapshot = fieldHost.photonicSnapshot()
+        const payload = JSON.stringify(snapshot)
+        // Static fields need no repeated repaint; still poll health while moving.
+        const unchanged = usable && payload === lastSnapshot
+        if (!unchanged) staticPolls = 0
+        if (unchanged && (!snapshot.motion || snapshot.active === false) && ++staticPolls > 3) return
+        lastSnapshot = payload
+        pending = true; pendingTicks = 0
+        // The serialized payload is data, never concatenated source from a user.
+        const script = unchanged ? "JSON.stringify(window.GFPhotonicHost.report())"
+            : "JSON.stringify(window.GFPhotonicHost.update(" + payload + "))"
+        web.runJavaScript(script, function(result) {
+            pending = false
+            if (failed) return
+            try {
+                const report = JSON.parse(String(result))
+                if (report.error) { failed = true; usable = false; return }
+                if (report.ok) {
+                    usable = true
+                    rendererName = "Reference · " + report.renderer
+                    referencePhase = Number(report.phase) || 0
+                    referencePulse = report.semantic ? Number(report.semantic.pulse) || 0 : referencePhase
+                    referenceTint = report.semantic ? String(report.semantic.tint || "") : ""
+                    referenceLod = Number(report.lod) || 1
+                    compositionFocus = report.attention ? String(report.attention.primary || "") : ""
+                    compositionMode = report.attention ? String(report.attention.mode || "") : ""
+                    compositionGains = report.composition || ({})
+                    harmoniaStats = report.harmonia || null
+                } else if (++startupTicks > 100) { failed = true; usable = false }
+            } catch (e) { failed = true; usable = false }
+        })
+    }
+
+    WebEngineProfile { id: isolatedProfile; offTheRecord: true }
+    WebEngineView {
+        id: web
+        anchors.fill: parent
+        profile: isolatedProfile
+        url: Qt.resolvedUrl("photonic/reference-field.html")
+        backgroundColor: "transparent"
+        enabled: false
+        focus: false
+        settings.localContentCanAccessRemoteUrls: false
+        settings.localContentCanAccessFileUrls: true
+        settings.javascriptCanOpenWindows: false
+        settings.webGLEnabled: true
+        onLoadingChanged: function(info) {
+            if (info.status === WebEngineView.LoadSucceededStatus) {
+                layer.loaded = true
+                layer.submit()
+            } else if (info.status === WebEngineView.LoadFailedStatus) {
+                layer.failed = true; layer.usable = false
+            }
+        }
+        onRenderProcessTerminated: function(status, code) {
+            layer.failed = true; layer.usable = false
+        }
+        onNavigationRequested: function(request) {
+            if (String(request.url) !== String(Qt.resolvedUrl("photonic/reference-field.html")))
+                request.reject()
+        }
+    }
+    Timer {
+        interval: 100
+        repeat: true
+        running: !layer.failed
+        onTriggered: {
+            if (!layer.loaded && ++layer.startupTicks > 150) { layer.failed = true; layer.usable = false }
+            layer.submit()
+        }
+    }
+}
