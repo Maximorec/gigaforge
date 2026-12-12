@@ -44,6 +44,8 @@ Popup {
         { id: "focusTask", ru: "Перейти к вводу задачи", en: "Focus task composer", key: "Ctrl+L" },
         { id: "newChat", ru: "Новый чат", en: "New chat", key: "Ctrl+N", disabled: staged || bridge.running },
         { id: "toggleChat", ru: "Открыть плавающий чат", en: "Open floating chat", key: "Ctrl+Shift+C" },
+        { id: "chatGraph", ru: "Показать или скрыть граф агентов в чате", en: "Toggle the agent graph in chat",
+            key: "Ctrl+Shift+G", disabled: !host.chatSurface },
         { id: "toggleTerminal", ru: "Открыть консоль проекта", en: "Open project terminal", key: "Ctrl+Shift+J" },
         { id: "providerSetup", ru: "Провайдер и модель", en: "Provider and model", key: "",
           aliases: "base url api endpoint подключения сервер openai anthropic ollama" },

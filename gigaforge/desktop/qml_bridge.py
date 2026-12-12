@@ -17,14 +17,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .chat_history import RecentChatHistory
 from .qml_support import (
     _MAX_ATTACHMENTS,
-    _chat_history_date_group,
     _classify_workspace_intent,
     _compose_agent_profile_prompt,
     _compose_attachment_prompt,
     _consume_goal_command,
-    _read_chat_title,
     _search_project_files,
     _write_chat_title,
 )
@@ -315,6 +314,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             self._explore_busy = False
             self._explore_generation = 0
             self._chat_sessions: list[dict[str, Any]] = []
+            self._recent_chats = RecentChatHistory()
             self._recent_projects: list[str] = []
             self._research_topics: list[dict[str, Any]] = []
             self._research_library: list[dict[str, Any]] = []
@@ -1415,49 +1415,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         def _refresh_chat_sessions(self) -> None:
             directory = Path(self.projectPath) / ".gigaforge" / "chat"
-            rows: list[dict[str, Any]] = []
-            try:
-                paths = list(directory.glob("*.jsonl"))
-            except OSError as exc:
-                log.warning("chat history could not be listed in %s: %s", directory, exc)
-                self._chat_sessions = []
-                return
-            for path in paths:
-                if path.is_symlink() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", path.stem):
-                    continue
-                try:
-                    updated = path.stat().st_mtime
-                    transcript = path.read_text(encoding="utf-8")
-                except (OSError, UnicodeError) as exc:
-                    log.warning("chat history could not be read from %s: %s", path, exc)
-                    continue
-                title = ""
-                count = 0
-                for line in transcript.splitlines():
-                    if not line.strip():
-                        continue
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(event, dict):
-                        continue
-                    count += 1
-                    data = event.get("data") or {}
-                    text = str(event.get("text") or "").strip()
-                    if (not title and event.get("kind") == "command"
-                            and isinstance(data, dict) and data.get("role") == "user" and text):
-                        title = " ".join(text.split())
-                rows.append({
-                    "id": path.stem,
-                    "title": _read_chat_title(directory, path.stem)
-                        or (title[:96] + ("…" if len(title) > 96 else "") if title else "Новый чат"),
-                    "count": count,
-                    "updated": updated,
-                    "dateGroup": _chat_history_date_group(updated),
-                    "active": path.stem == self._session_id,
-                })
-            self._chat_sessions = sorted(rows, key=lambda row: row["updated"], reverse=True)[:100]
+            self._chat_sessions = self._recent_chats.rows(directory, self._session_id)
 
         @Slot(str, str)
         def renameChatSession(self, session_id: str, title: str) -> None:

@@ -38,7 +38,7 @@ Rectangle {
         motion: bridge.motionEnabled
     }
 
-    visible: root.host.contextVisible && root.host.width >= root.host.contextMinimumWindowWidth
+    visible: root.host.showContext && root.host.width >= root.host.contextMinimumWindowWidth
     SplitView.minimumWidth: 240
     SplitView.preferredWidth: Math.max(240, Math.min(380, bridge.contextPanelWidth))
     SplitView.maximumWidth: 380

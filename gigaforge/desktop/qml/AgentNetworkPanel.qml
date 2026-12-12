@@ -36,7 +36,10 @@ Item {
     }) || null
     readonly property var traceAgent: traceOnly && selectedAgent && selectedAgent.trace.length
         ? selectedAgent : null
-    readonly property var runtimeEvents: traceAgent ? traceAgent.trace : evidence.events.slice().reverse()
+    // Keep the user's selected tab, page and agent, not the hidden delegates
+    // or a reversed copy of the full event stream. Evidence stays current.
+    readonly property var runtimeEvents: !visible || activeView !== "flow" ? []
+        : traceAgent ? traceAgent.trace : evidence.events.slice().reverse()
     readonly property bool animateGraph: bridge.motionEnabled && root.visible && root.activeView === "graph"
         && root.host.jubileeVisualSettings.motion !== false && root.host.jubileeVisualSettings.safeGraphics !== true
         && root.graphParticipants.some(function(agent) { return agent.state === "running" })
@@ -48,6 +51,7 @@ Item {
     readonly property var graphLayout: Composition.graphPlan(networkArea.width, networkArea.height,
         graphParticipants.length, densityScale)
     readonly property var planItems: {
+        if (!visible || activeView !== "tasks") return []
         const steps = evidence.plan ? evidence.plan.plan : boundary < 0 && !evidence.demo ? bridge.lastSteps : []
         return (steps || []).map(function(step) {
             const data = step || ({})
@@ -388,10 +392,12 @@ Item {
                             ctx.globalAlpha = 1
                         }
                     }
-                    Component.onCompleted: requestPaint()
-                    onWidthChanged: requestPaint()
-                    onHeightChanged: requestPaint()
+                    onVisibleChanged: if (visible) requestPaint()
+                    Component.onCompleted: if (visible) requestPaint()
+                    onWidthChanged: if (visible) requestPaint()
+                    onHeightChanged: if (visible) requestPaint()
                     Connections {
+                        enabled: networkArea.visible
                         target: root
                         function onGraphParticipantsChanged() { networkLinks.requestPaint() }
                         function onActiveViewChanged() { networkLinks.requestPaint() }
@@ -400,6 +406,7 @@ Item {
                         function onNativeGraphMotionChanged() { networkLinks.requestPaint() }
                     }
                     Connections {
+                        enabled: networkArea.visible
                         target: tokens
                         function onThemeNameChanged() { networkLinks.requestPaint() }
                         function onLightChanged() { networkLinks.requestPaint() }
@@ -423,7 +430,7 @@ Item {
                     width: root.graphLayout.coreSize
                     height: width
                     visible: root.graphParticipants.length > 0
-                    active: root.evidence.counts.running > 0
+                    active: networkArea.visible && root.evidence.counts.running > 0
                     energy: root.host.organismEnergy
                     organismState: root.host.organismState
                     motionEnabled: root.animateGraph
@@ -458,7 +465,7 @@ Item {
 
                 Repeater {
                     // A count model keeps the focused button alive on every trace update.
-                    model: root.graphParticipants.length
+                    model: networkArea.visible ? root.graphParticipants.length : 0
                     delegate: Button {
                         id: agentNode
                         required property int index

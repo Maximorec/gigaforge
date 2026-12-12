@@ -104,6 +104,12 @@ def _launch():
         bridge.stateChanged.emit()
         app.processEvents()
         assert store.property("revision") == initial
+        # Idle chat doesn't construct hidden graph nodes. The evidence store
+        # stays alive and the graph is a deliberate user action.
+        assert not panel.isVisible()
+        assert not any(node.objectName().startswith("agentNetworkNode_")
+                       for node in item("agentNetworkGraph").childItems())
+        press("chatGraphToggle")
         assert panel.isVisible() and panel.property("showingConfiguredAgents")
         assert not item("agentNetworkCore").property("active")
         assert not panel.property("animateGraph")
@@ -163,6 +169,12 @@ def _launch():
         assert panel.property("graphPage") == 0
         press("agentNetworkNode_0")
         burst("agentNetworkNode_0", 8)
+        selected = panel.property("selectedAgentId")
+        assert selected
+        press("chatGraphToggle")
+        assert not panel.isVisible() and panel.property("selectedAgentId") == selected
+        press("chatGraphToggle")
+        assert panel.isVisible() and panel.property("selectedAgentId") == selected
         assert item("agentNetworkEvidence").property("text") == "subagent.finish [0] · 17 ms"
         press("agentNetworkShowTrace")
         assert item("agentNetworkFlow").property("count") == 2

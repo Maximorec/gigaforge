@@ -95,8 +95,19 @@ ApplicationWindow {
     property string activeWorkspaceTab: activePage === "files" ? "code"
         : activePage === "orchestrate" ? "plan" : "dialog"
     property string observedWorkspaceMode: bridge.mode
+    readonly property bool chatSurface: activePage === "forge" && bridge.mode === "chat"
+    // Keep chat preferences separate from the task/goal workspace. Opening
+    // a conversation must not silently change a saved orchestration layout.
+    Settings {
+        id: chatPreferences
+        category: "ChatLayout"
+        property bool showContext: false
+    }
     property bool contextVisible: bridge.contextPanelVisible
-    readonly property int contextMinimumWindowWidth: 1120
+    readonly property bool useChatLayout: chatSurface && !adaptiveWorkspaceSnapshotValid
+    readonly property bool showContext: useChatLayout ? chatPreferences.showContext : contextVisible
+    readonly property int contextMinimumWindowWidth: chatSurface ? minimumWidth : 1120
+    readonly property real readingWidth: Math.min(1200, 800 + mainWorkspacePane.width * 0.22)
     readonly property string graphicsRenderer: ambientBackdrop.rendererName
     readonly property string graphicsReferenceStatus: ambientBackdrop.referenceStatus
     readonly property int graphicsQualityPressure: ambientBackdrop.qualityPressure
@@ -712,8 +723,12 @@ ApplicationWindow {
     function suggestAdaptiveWorkspace(text) {
         // Do not collapse the focused rail for a delayed draft suggestion.
         if (chatHistoryPanel.searching || chatHistoryPanel.renameSessionId || forgePage.finding) return
-        if (activePage !== "forge" || !String(text || "").trim())
+        if (activePage !== "forge")
             return
+        if (!String(text || "").trim()) {
+            if (chatSurface && adaptiveWorkspaceIntent !== "general") restoreAdaptiveWorkspace()
+            return
+        }
         const intent = bridge.classifyWorkspaceIntent(text)
         if (intent === "general") {
             if (adaptiveWorkspaceIntent !== "general")
@@ -721,7 +736,9 @@ ApplicationWindow {
             return
         }
         adaptiveWorkspaceIntent = intent
-        if (bridge.adaptiveWorkspaceEnabled)
+        // A template or pasted fragment should not move the cursor's pane.
+        // Chat can still apply the suggestion explicitly from the composer.
+        if (bridge.adaptiveWorkspaceEnabled && !chatSurface)
             applyAdaptiveWorkspace(intent)
     }
     Timer {
@@ -1217,6 +1234,7 @@ ApplicationWindow {
 
     function navigateTo(page, moveFocus) {
         activePage = page
+        if (page === "forge") forgePage.revealConversation()
         if (moveFocus !== false) {
             activeWorkspaceTab = page === "files" ? "code"
                 : page === "orchestrate" ? "plan" : "dialog"
@@ -1245,9 +1263,15 @@ ApplicationWindow {
 
     function openContextTab(index) {
         contextPane.selectTab(index)
-        if (!contextVisible) {
-            contextVisible = true
-            bridge.setContextPanelVisible(true)
+        if (!showContext) setContextVisible(true)
+    }
+
+    function setContextVisible(shown) {
+        if (useChatLayout) {
+            chatPreferences.showContext = shown
+        } else {
+            contextVisible = shown
+            bridge.setContextPanelVisible(shown)
         }
     }
 
@@ -1330,6 +1354,7 @@ ApplicationWindow {
             prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
         if (!prompt) return false
         if (!bridge.submitPrompt(prompt)) return false
+        forgePage.revealConversation()
         field.clear()
         return true
     }
@@ -1354,6 +1379,8 @@ ApplicationWindow {
             cycleAppearanceTheme()
         } else if (command === "toggleChat") {
             toggleChatWindow()
+        } else if (command === "chatGraph" && chatSurface) {
+            forgePage.toggleChatGraph()
         } else if (command === "toggleTerminal") {
             toggleTerminalWindow()
         } else if (command === "help") {
@@ -1475,6 +1502,18 @@ ApplicationWindow {
         onActivated: window.toggleTerminalWindow()
     }
     Shortcut {
+        sequence: "Ctrl+Shift+G"
+        autoRepeat: false
+        enabled: window.chatShortcutAllowed && window.chatSurface
+        onActivated: forgePage.toggleChatGraph()
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: window.chatShortcutAllowed && window.chatSurface && forgePage.graphOnly
+            && !chatHistoryPanel.searching
+        onActivated: forgePage.toggleChatGraph()
+    }
+    Shortcut {
         sequence: "Ctrl+Shift+C"
         enabled: window.navigationAllowed
         onActivated: window.toggleChatWindow()
@@ -1515,6 +1554,16 @@ ApplicationWindow {
         reading: window.activePage === "forge" && forgePage.readingTranscript
         organismState: window.organismState
         semanticActivity: window.semanticActivity
+    }
+
+    // Keep recovery and connection feedback legible above the animated field.
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: footer.height + footer.Layout.topMargin + footer.Layout.bottomMargin
+        visible: footer.visible
+        color: themeTokens.field2
     }
 
     ColumnLayout {
@@ -1713,7 +1762,7 @@ ApplicationWindow {
                     text: window.connectionLabel
                     color: themeTokens.graphite
                     font.pixelSize: Math.round(11 * window.textScale)
-                    visible: window.width > 1420
+                    visible: window.width > 1420 && !window.chatSurface
                 }
                 Button {
                     id: modelSelectorButton
@@ -1922,7 +1971,7 @@ ApplicationWindow {
                 Button {
                     objectName: "contextToggleButton"
                     enabled: window.width >= window.contextMinimumWindowWidth
-                    Accessible.name: window.contextVisible
+                    Accessible.name: window.showContext
                                     ? window.tr("Скрыть живой контекст", "Hide live context")
                                     : window.tr("Показать живой контекст", "Show live context")
                     ToolTip.visible: hovered
@@ -1931,19 +1980,16 @@ ApplicationWindow {
                                               + window.contextMinimumWindowWidth + " px",
                                               "Live context is available from "
                                               + window.contextMinimumWindowWidth + " px window width")
-                                  : (window.contextVisible
+                                  : (window.showContext
                                   ? window.tr("Скрыть живой контекст", "Hide live context")
                                   : window.tr("Показать живой контекст", "Show live context"))
-                    text: window.contextVisible
+                    text: window.showContext
                         ? "›"
                         : (window.width >= 1320
                             ? window.tr("‹  Контекст", "‹  Context")
                             : "‹")
-                    onClicked: {
-                        window.contextVisible = !window.contextVisible
-                        bridge.setContextPanelVisible(window.contextVisible)
-                    }
-                    Layout.preferredWidth: !window.contextVisible && window.width >= 1320 ? 88 : 28
+                    onClicked: window.setContextVisible(!window.showContext)
+                    Layout.preferredWidth: !window.showContext && window.width >= 1320 ? 100 : 28
                     Layout.preferredHeight: 28
                     background: Rectangle {
                         radius: themeTokens.radiusControl
@@ -1954,8 +2000,8 @@ ApplicationWindow {
                     contentItem: Text {
                         text: parent.text
                         color: themeTokens.graphite
-                        font.pixelSize: Math.round((window.contextVisible ? 16 : 10.5) * window.textScale)
-                        font.bold: !window.contextVisible
+                        font.pixelSize: Math.round((window.showContext ? 16 : 10.5) * window.textScale)
+                        font.bold: !window.showContext
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -2037,6 +2083,7 @@ ApplicationWindow {
                 Item {
                     id: pageHeading
                     objectName: "pageHeading"
+                    visible: !window.chatSurface
                     Layout.fillWidth: true
                     Layout.leftMargin: window.activePage === "overview" ? 0 : 24 * window.densityScale
                     Layout.rightMargin: window.activePage === "overview" ? 0 : 24 * window.densityScale
@@ -2051,20 +2098,15 @@ ApplicationWindow {
                         id: overviewHero
                         objectName: "overviewHeroStrip"
                         anchors.fill: parent
-                        visible: window.activePage === "overview" || window.activePage === "forge"
+                        visible: window.activePage === "overview" || (window.activePage === "forge" && !window.chatSurface)
                         host: window
                         tokens: themeTokens
                         eyebrow: window.activePage === "forge"
                             ? (bridge.offlinePreview ? window.tr("ДЕМО", "DEMO") : bridge.providerLabel)
                                 + "  ·  " + bridge.modelName
                             : window.pageEyebrow
-                        title: window.activePage === "forge" && bridge.mode === "chat"
-                            ? forgePage.chatTitle || window.tr("Новый чат", "New chat")
-                            : window.pageTitle
-                        subtitle: window.showConnectionState ? window.connectionHint
-                            : window.activePage === "forge" && bridge.mode === "chat"
-                                ? window.tr("Введите сообщение или прикрепите файл.", "Write a message or attach a file.")
-                                : window.pageSubtitle
+                        title: window.pageTitle
+                        subtitle: window.showConnectionState ? window.connectionHint : window.pageSubtitle
                         language: window.lang
                         phase: !bridge.running && (window.needsProvider || window.needsGoalSetup) ? "attention"
                             : bridge.offlinePreview && !window.hasCurrentTask ? "demo" : window.overviewPhase
@@ -2199,6 +2241,7 @@ ApplicationWindow {
 
                 StackLayout {
                     id: pageStack
+                    Layout.topMargin: window.chatSurface ? 10 * window.densityScale : 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.leftMargin: 20 * window.densityScale
@@ -2308,6 +2351,7 @@ ApplicationWindow {
         }
 
         RowLayout {
+            id: footer
             Layout.leftMargin: chatHistoryPanel.width + 20
             Layout.rightMargin: 22 * window.densityScale
             Layout.topMargin: 6 * window.densityScale
@@ -2503,6 +2547,7 @@ ApplicationWindow {
                     { key: "Ctrl+Shift+F", action: "Найти файл", actionEn: "Find a file" },
                     { key: "Ctrl+N", action: "Новый чат", actionEn: "New chat" },
                     { key: "Ctrl+Shift+C", action: "Открыть плавающий чат", actionEn: "Open floating chat" },
+                    { key: "Ctrl+Shift+G", action: "Показать или скрыть граф агентов в чате", actionEn: "Toggle the agent graph in chat" },
                     { key: "Ctrl+Shift+J", action: "Открыть консоль проекта", actionEn: "Open project terminal" },
                     { key: "Ctrl+S", action: "Сохранить файл в редакторе", actionEn: "Save file in the editor" },
                     { key: "Enter / Shift+Enter", action: "Отправить / новая строка", actionEn: "Send / new line" },

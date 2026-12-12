@@ -276,8 +276,8 @@ Item {
                             }
                             Text {
                                 text: root.host.tr(
-                                    "Меняет только видимость панелей; разрешения и режим агента не трогает.",
-                                    "Changes panel visibility only; agent mode and permissions are untouched."
+                                    "Меняет только видимость панелей. В чате предлагает раскладку, в режимах «Агент» и «Цель» применяет её автоматически.",
+                                    "Changes panel visibility only. Chat suggests a layout; Agent and Goal apply it automatically."
                                 )
                                 color: themeTokens.ink3
                                 font.family: themeTokens.text
@@ -298,7 +298,7 @@ Item {
                             activeLabelColor: themeTokens.ink
                             onToggled: {
                                 bridge.setAdaptiveWorkspaceEnabled(checked)
-                                if (checked && root.host.adaptiveWorkspaceIntent !== "general")
+                                if (checked && bridge.mode !== "chat" && root.host.adaptiveWorkspaceIntent !== "general")
                                     root.host.applyAdaptiveWorkspace(root.host.adaptiveWorkspaceIntent)
                                 else if (!checked)
                                     root.host.restoreAdaptiveWorkspace()

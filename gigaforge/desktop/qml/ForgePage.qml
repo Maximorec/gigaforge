@@ -29,6 +29,26 @@ Item {
     readonly property real headerCoreSize: 44 * root.host.densityScale
     signal projectFolderRequested()
 
+    // Chat starts as a reading surface. The graph is always available, but
+    // never squeezes the conversation into a narrow column on a small screen.
+    property bool chatGraphOpen: false
+    readonly property bool canSplitChat: width >= 920 && taskWorkspaceBody.height >= 330 * host.densityScale
+    readonly property bool graphOnly: bridge.mode === "chat" && chatGraphOpen && !canSplitChat && !finding
+
+    function revealConversation() {
+        if (graphOnly) chatGraphOpen = false
+    }
+
+    function toggleChatGraph() {
+        if (bridge.mode !== "chat") return
+        if (finding && !canSplitChat) closeFind(false)
+        chatGraphOpen = !chatGraphOpen
+        if (!finding) {
+            if (chatGraphOpen) graphToggle.forceActiveFocus(Qt.ShortcutFocusReason)
+            else root.host.navigateTo("forge", true)
+        }
+    }
+
     readonly property string sessionIdentity: bridge.projectPath + "|" + bridge.activeSessionId
     readonly property string chatTitle: {
         if (bridge.mode !== "chat" || !bridge.activeSessionId) return ""
@@ -45,6 +65,7 @@ Item {
 
     function openFind() {
         if (!canFind) return
+        revealConversation()
         if (!finding) {
             // ListView estimates the height of virtualized rows. Save a row
             // and its local offset rather than an unstable global contentY.
@@ -169,8 +190,11 @@ Item {
     }
     GlassCard {
         anchors.fill: parent
-        surface: themeTokens.jubileeTheme ? (root.finding ? "#ED091A27" : "#48091A27") : "transparent"
-        inset: bridge.mode === "chat" ? 16 : 6
+        // A translucent token over animated light trails makes masks and
+        // moving lines show through the text. Composite onto the base first.
+        surface: bridge.mode === "chat" ? Qt.tint(themeTokens.field, themeTokens.surface)
+            : themeTokens.jubileeTheme ? "#48091A27" : "transparent"
+        inset: bridge.mode === "chat" ? 14 : 6
         ColumnLayout {
             anchors.fill: parent
             spacing: (bridge.mode === "chat" ? 10 : 6) * root.host.densityScale
@@ -187,22 +211,25 @@ Item {
             }
             RowLayout {
                 objectName: "forgeConversationHeader"
-                visible: bridge.mode === "chat" && !root.finding && transcript.count > 0
+                visible: bridge.mode === "chat" && !root.finding
                 Layout.fillWidth: true
                 spacing: 9 * root.host.densityScale
                 Text {
                     objectName: "conversationTitle"
                     textFormat: Text.PlainText
-                    text: root.chatTitle || root.host.tr("Диалог", "Conversation")
+                    text: root.chatTitle || (transcript.count ? root.host.tr("Диалог", "Conversation")
+                        : root.host.tr("Новый чат", "New chat"))
                     color: themeTokens.ink
-                    font.family: themeTokens.text
+                    font.family: themeTokens.display
                     font.bold: true
-                    font.pixelSize: Math.round(12 * root.host.textScale)
+                    font.pixelSize: Math.round(15 * root.host.textScale)
                     elide: Text.ElideRight
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: 6
                 }
                 Text {
-                    visible: bridge.running
+                    visible: bridge.running && root.width >= 660
                     text: root.host.displayStatusText
                     textFormat: Text.PlainText
                     color: themeTokens.ink2
@@ -251,7 +278,7 @@ Item {
                 }
                 Button {
                     objectName: "headerScrollToLatestButton"
-                    visible: transcript.count > 0 && !transcript.atYEnd
+                    visible: transcript.count > 0 && !transcript.atYEnd && !root.graphOnly
                     Layout.preferredWidth: visible ? 30 * root.host.densityScale : 0
                     Layout.preferredHeight: 30 * root.host.densityScale
                     Accessible.name: root.host.tr("Прокрутить к последнему сообщению", "Scroll to latest message")
@@ -267,6 +294,54 @@ Item {
                         font.pixelSize: Math.round(15 * root.host.textScale)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Button {
+                    id: graphToggle
+                    objectName: "chatGraphToggle"
+                    readonly property bool expanded: root.chatGraphOpen
+                    Layout.preferredHeight: 34
+                    Layout.preferredWidth: graphLabel.implicitWidth + 52
+                    Accessible.name: expanded ? root.host.tr("Скрыть граф агентов", "Hide agent graph")
+                        : root.host.tr("Показать граф агентов", "Show agent graph")
+                    Accessible.description: "Ctrl+Shift+G"
+                    Accessible.checkable: true
+                    Accessible.checked: expanded
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.delay: 450
+                    ToolTip.text: Accessible.name + " · Ctrl+Shift+G"
+                    onClicked: root.toggleChatGraph()
+                    Keys.onReturnPressed: click()
+                    background: Rectangle {
+                        radius: themeTokens.radiusControl
+                        color: graphToggle.expanded ? themeTokens.primaryTint
+                            : graphToggle.hovered ? themeTokens.surface3 : themeTokens.surface2
+                        border.color: graphToggle.visualFocus ? themeTokens.primaryInk : themeTokens.line
+                        border.width: graphToggle.visualFocus ? 2 : 1
+                    }
+                    contentItem: Item {
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 6
+                            SmartIcon {
+                                width: 22
+                                height: width
+                                kind: root.graphOnly ? "chat" : "subagents"
+                                accent: graphToggle.expanded ? themeTokens.primaryInk : themeTokens.ink2
+                                ring: "transparent"
+                            }
+                            Text {
+                                id: graphLabel
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.graphOnly ? root.host.tr("К чату", "Back to chat")
+                                    : graphToggle.expanded ? root.host.tr("Скрыть граф", "Hide graph")
+                                    : root.host.tr("Граф агентов", "Agent graph")
+                                color: graphToggle.expanded ? themeTokens.primaryInk : themeTokens.ink2
+                                font.family: themeTokens.text
+                                font.pixelSize: Math.round(10.5 * root.host.textScale)
+                                font.bold: graphToggle.expanded
+                            }
+                        }
                     }
                 }
             }
@@ -287,7 +362,7 @@ Item {
                 host: root.host
             }
             Rectangle {
-                visible: bridge.mode !== "chat" || transcript.count > 0
+                visible: !root.finding
                 Layout.fillWidth: true
                 height: 1
                 color: themeTokens.rule
@@ -320,20 +395,22 @@ Item {
                     }
                 }
                 onResizingChanged: {
-                    if (!resizing && agentNetworkPanel.visible)
+                    if (!resizing && agentNetworkPanel.visible && !root.graphOnly)
                         bridge.saveAgentNetworkPanelWidth(agentNetworkPanel.width)
                 }
 
                 Item {
                     id: chatPane
                     objectName: "forgeChatPane"
-                    SplitView.fillWidth: true
+                    visible: !root.graphOnly
+                    SplitView.fillWidth: !root.graphOnly
                     SplitView.fillHeight: true
                     SplitView.minimumWidth: (bridge.mode === "chat" ? 300 : 390)
                         * root.host.densityScale
 
                     GlassCard {
                         anchors.fill: parent
+                        visible: bridge.mode !== "chat"
                         inset: 0
                         glass: true
                         compositionRole: "chat"
@@ -343,8 +420,10 @@ Item {
                     ListView {
                 id: transcript
                 objectName: "chatTranscript"
-                anchors.fill: parent
-                anchors.margins: 10 * root.host.densityScale
+                anchors.centerIn: parent
+                width: Math.max(0, Math.min(parent.width - 20 * root.host.densityScale,
+                    bridge.mode === "chat" ? root.host.readingWidth : parent.width))
+                height: Math.max(0, parent.height - 20 * root.host.densityScale)
                 clip: true
                 spacing: 9 * root.host.densityScale
                 model: root.host.chatTranscriptEvents
@@ -463,7 +542,8 @@ Item {
                                 text: String(modelData.text || "")
                                 color: modelData.kind === "error" ? themeTokens.fail
                                      : messageRow.fromUser ? ink : inkSoft
-                                font.pixelSize: Math.round((messageRow.fromUser ? 11.5 : 11) * root.host.textScale)
+                                font.pixelSize: Math.round((bridge.mode === "chat" ? 12.5
+                                    : messageRow.fromUser ? 11.5 : 11) * root.host.textScale)
                                 font.bold: messageRow.fromUser
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
@@ -776,20 +856,16 @@ Item {
                     objectName: "forgeAgentNetwork"
                     host: root.host
                     showConfiguredAgentsWhenIdle: bridge.mode === "chat"
-                    // A collapsed sidebar gives back width, not height. Keep
-                    // the idle graph out of short layouts and off the draft.
-                    visible: root.width >= root.networkPanelMinimumWorkspaceWidth
-                        && (bridge.mode === "chat"
-                            ? (bridge.running || (root.width >= 840 && root.host.width >= 1120
-                                && taskWorkspaceBody.height >= 330 * root.host.densityScale))
-                            : bridge.agentNetworkPanelVisible)
+                    visible: bridge.mode === "chat" ? root.chatGraphOpen && (root.canSplitChat || root.graphOnly)
+                        : root.width >= root.networkPanelMinimumWorkspaceWidth && bridge.agentNetworkPanelVisible
+                    SplitView.fillWidth: root.graphOnly
                     SplitView.preferredWidth: visible
                         ? Math.min(bridge.agentNetworkPanelWidth,
                             Math.max(bridge.mode === "chat" ? 260 : 340,
                                 root.width * 0.43)) : 0
                     SplitView.minimumWidth: visible
                         ? (bridge.mode === "chat" ? 260 : 340) : 0
-                    SplitView.maximumWidth: 760
+                    SplitView.maximumWidth: root.graphOnly ? taskWorkspaceBody.width : 760
                     SplitView.fillHeight: true
                 }
             }

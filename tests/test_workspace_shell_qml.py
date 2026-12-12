@@ -129,10 +129,15 @@ def _launch():
         QTest.qWait(600)
         settings.sync()
         assert settings.value("Jubilee/values")["safeGraphics"] == (not recovery)
-        assert not item("forgeAgentNetwork").isVisible()
+        graph = item("forgeAgentNetwork")
+        transcript = item("chatTranscript")
+        context = item("contextPane")
+        assert not graph.isVisible() and not context.isVisible()
+        assert not item("pageHeading").isVisible()
+        assert item("conversationTitle").isVisible()
         composer = item("taskComposer")
         send = item("composerSendButton")
-        assert item("heroStateValue").property("text") == (
+        assert item("composerStatus").isVisible() and item("composerStatus").property("text") == (
             "Локальная демонстрация" if recovery else "Нет подключения"
         )
         click(starter(0))
@@ -141,6 +146,50 @@ def _launch():
         draft = composer.property("text")
         assert "00001" in draft and not starter(1).isEnabled()
         assert not bridge.running and not bridge.events
+
+        # On the smallest supported window the graph temporarily replaces
+        # the reading pane, never the draft. Escape returns to the composer.
+        toggle = item("chatGraphToggle")
+        click(toggle)
+        assert graph.isVisible() and not transcript.isVisible() and composer.isVisible()
+        key(Qt.Key_Escape)
+        assert composer.hasActiveFocus() and transcript.isVisible() and not graph.isVisible()
+        assert composer.property("text") == draft
+        click(item("contextToggleButton"))
+        assert context.isVisible() and send.isVisible() and composer.width() > 0
+        click(item("contextToggleButton"))
+        assert not context.isVisible() and bridge.contextPanelVisible
+
+        # Opening a wider window must not suddenly reduce the space for a chat.
+        previous = 0
+        for width, height in ((1024, 740), (1280, 800), (1540, 980), (1914, 1010)):
+            window.resize(width, height)
+            sync()
+            assert transcript.width() > previous and transcript.height() >= 370
+            previous = transcript.width()
+            assert not graph.isVisible() and not context.isVisible()
+        key(Qt.Key_G, Qt.ControlModifier | Qt.ShiftModifier)
+        assert graph.isVisible() and transcript.isVisible() and 0 < transcript.width() < previous
+        window.resize(1024, 740)
+        sync()
+        assert graph.isVisible() and not transcript.isVisible()
+        key(Qt.Key_G, Qt.ControlModifier | Qt.ShiftModifier)
+        assert composer.hasActiveFocus() and composer.property("text") == draft
+
+        # Long multiline drafts grow to a bound, then scroll instead of
+        # spilling into mode and send controls. Check the actual cursor.
+        viewport = item("composerViewport")
+        initial_height = viewport.height()
+        key(Qt.Key_A, Qt.ControlModifier)
+        enter("\n".join(f"Invoice {n:05d}" for n in range(24)))
+        QTest.qWait(50)
+        cursor = composer.property("cursorRectangle")
+        cursor_y = composer.mapToItem(viewport, QPointF(cursor.x(), cursor.y())).y()
+        assert initial_height < viewport.height() < composer.property("contentHeight")
+        assert 0 <= cursor_y < viewport.height() and send.isVisible()
+        key(Qt.Key_A, Qt.ControlModifier)
+        enter(draft)
+        assert composer.property("text") == draft and not bridge.events
         if not recovery:
             assert send.property("text") == "Настроить"
             key(Qt.Key_Return)

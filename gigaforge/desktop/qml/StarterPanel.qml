@@ -30,7 +30,8 @@ Flickable {
 
     ColumnLayout {
         id: body
-        width: Math.min(780, Math.max(0, root.width - (root.compact ? 24 : 44)))
+        width: Math.min(root.host.chatSurface ? 850 : 780,
+            Math.max(0, root.width - (root.compact ? 24 : 44)))
         x: Math.round((root.width - width) / 2)
         y: Math.max(12, Math.round((root.height - implicitHeight) / 2))
         spacing: root.compact ? 9 : 15
@@ -40,10 +41,13 @@ Flickable {
             spacing: 10
             Text {
                 Layout.fillWidth: true
-                text: root.host.tr("Черновики по шаблону", "Start with a template")
+                text: root.host.chatSurface
+                    ? root.host.tr("С чего начнём?", "What would you like to work on?")
+                    : root.host.tr("Черновики по шаблону", "Start with a template")
                 color: root.tokens.ink
                 font.family: root.tokens.display
-                font.pixelSize: Math.round((root.compact ? 15 : 18) * root.host.textScale)
+                font.pixelSize: Math.round((root.host.chatSurface ? (root.compact ? 19 : 23)
+                    : (root.compact ? 15 : 18)) * root.host.textScale)
                 font.bold: true
                 wrapMode: Text.Wrap
             }
@@ -79,8 +83,8 @@ Flickable {
             text: root.host.hasDraft
                 ? root.host.tr("Текст оставлен в поле ввода. Очистите его, чтобы выбрать другой шаблон.",
                                "Your draft is still in the composer. Clear it to choose another template.")
-                : root.host.tr("Выберите пример, отредактируйте текст и отправьте его сами.",
-                               "Choose an example and edit the draft. Nothing is sent automatically.")
+                : root.host.tr("Выберите шаблон или напишите свой запрос. Шаблон вставится в поле ввода.",
+                               "Start with a template or write your own message. Templates only fill the draft.")
             color: root.host.hasDraft ? root.tokens.primaryInk : root.tokens.ink2
             font.family: root.tokens.text
             font.pixelSize: Math.round(11 * root.host.textScale)
@@ -91,8 +95,8 @@ Flickable {
             objectName: "forgeStarterGrid"
             Layout.fillWidth: true
             columns: body.width >= 470 ? 2 : 1
-            columnSpacing: 10
-            rowSpacing: 9
+            columnSpacing: root.compact ? 10 : 14
+            rowSpacing: root.compact ? 9 : 12
             Repeater {
                 objectName: "forgeStarterRepeater"
                 model: root.host.forgeStarters
@@ -100,6 +104,9 @@ Flickable {
                     id: templateCard
                     required property int index
                     required property var modelData
+                    readonly property color accent: !enabled ? root.tokens.ink3
+                        : [root.tokens.primaryInk, root.tokens.cobaltInk,
+                           root.tokens.lilacInk, root.tokens.amberInk][index % 4]
                     objectName: "forgeStarterButton_" + index
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -107,7 +114,7 @@ Flickable {
                     Layout.preferredHeight: Math.max(root.compact ? 72 : 90, caption.implicitHeight + 20)
                     Layout.columnSpan: grid.columns === 2 && index === 2 && root.host.forgeStarters.length === 3 ? 2 : 1
                     enabled: !root.locked
-                    padding: 10
+                    padding: root.compact ? 10 : 14
                     Accessible.name: modelData.title
                     Accessible.description: modelData.detail + ". " + root.host.tr("Вставить черновик", "Insert draft")
                     onClicked: root.host.prepareSuggestedTask(modelData.prompt)
@@ -121,14 +128,14 @@ Flickable {
                         border.width: templateCard.visualFocus ? 2 : 1
                     }
                     contentItem: RowLayout {
-                        spacing: 10
+                        spacing: root.compact ? 10 : 14
                         SmartIcon {
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
+                            Layout.preferredWidth: root.compact ? 30 : 36
+                            Layout.preferredHeight: Layout.preferredWidth
                             selected: templateCard.enabled
                             kind: ({inspect:"search", quality:"plan", create:"agent"})[templateCard.modelData.icon]
                                 || templateCard.modelData.icon
-                            accent: templateCard.enabled ? root.tokens.primaryInk : root.tokens.ink3
+                            accent: templateCard.accent
                             ring: "transparent"
                         }
                         ColumnLayout {
@@ -141,7 +148,7 @@ Flickable {
                                 text: templateCard.modelData.title
                                 color: templateCard.enabled ? root.tokens.ink : root.tokens.ink3
                                 font.family: root.tokens.text
-                                font.pixelSize: Math.round(12 * root.host.textScale)
+                                font.pixelSize: Math.round(13 * root.host.textScale)
                                 font.bold: true
                                 wrapMode: Text.Wrap
                             }
@@ -150,9 +157,16 @@ Flickable {
                                 text: templateCard.modelData.detail
                                 color: root.tokens.ink2
                                 font.family: root.tokens.text
-                                font.pixelSize: Math.round(10 * root.host.textScale)
+                                font.pixelSize: Math.round(10.5 * root.host.textScale)
                                 wrapMode: Text.Wrap
                             }
+                        }
+                        Text {
+                            visible: templateCard.enabled && templateCard.width >= 300
+                            text: "↗"
+                            color: templateCard.hovered || templateCard.visualFocus ? templateCard.accent : root.tokens.ink3
+                            font.pixelSize: 16
+                            Accessible.ignored: true
                         }
                     }
                 }

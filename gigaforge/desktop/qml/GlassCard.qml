@@ -33,23 +33,23 @@ Rectangle {
     gradient: Gradient {
         GradientStop {
             position: 0.0
-            color: root.materia ? root.tone(root.material.top) : root.surface.a > 0 ? root.surface
+            color: root.material ? root.tone(root.material.top) : root.surface.a > 0 ? root.surface
                   : root.dark ? themeTokens.rail2 : root.jubileeGlass ? "#851B3C50" : root.glass ? themeTokens.glassTop : themeTokens.surface2
         }
         GradientStop {
             position: 0.30
-            color: root.materia ? root.tone(root.material.middle) : root.jubileeGlass ? "#C10A2032" : root.surface.a > 0 ? root.surface
+            color: root.material ? root.tone(root.material.middle) : root.jubileeGlass ? "#C10A2032" : root.surface.a > 0 ? root.surface
                 : root.dark ? Qt.rgba(themeTokens.rail2.r * 0.7 + themeTokens.rail.r * 0.3, themeTokens.rail2.g * 0.7 + themeTokens.rail.g * 0.3, themeTokens.rail2.b * 0.7 + themeTokens.rail.b * 0.3, themeTokens.rail2.a * 0.7 + themeTokens.rail.a * 0.3)
                 : root.glass ? Qt.rgba(themeTokens.glassTop.r * 0.7 + root.glassTint.r * 0.3, themeTokens.glassTop.g * 0.7 + root.glassTint.g * 0.3, themeTokens.glassTop.b * 0.7 + root.glassTint.b * 0.3, themeTokens.glassTop.a * 0.7 + root.glassTint.a * 0.3)
                 : Qt.rgba(themeTokens.surface2.r * 0.7 + themeTokens.glassBottom.r * 0.3, themeTokens.surface2.g * 0.7 + themeTokens.glassBottom.g * 0.3, themeTokens.surface2.b * 0.7 + themeTokens.glassBottom.b * 0.3, themeTokens.surface2.a * 0.7 + themeTokens.glassBottom.a * 0.3)
         }
         GradientStop {
             position: 1.0
-            color: root.materia ? root.tone(root.material.bottom) : root.surface.a > 0 ? root.surface
+            color: root.material ? root.tone(root.material.bottom) : root.surface.a > 0 ? root.surface
                   : root.dark ? themeTokens.rail : root.jubileeGlass ? "#E5051424" : root.glass ? root.glassTint : themeTokens.glassBottom
         }
     }
-    border.color: root.materia ? root.tone(root.material.edge) : root.dark ? "#00000000" : root.glass ? themeTokens.lineStrong : themeTokens.line
+    border.color: root.material ? root.tone(root.material.edge) : root.dark ? "#00000000" : root.glass ? themeTokens.lineStrong : themeTokens.line
     border.width: root.flat || root.dark ? 0 : 1
 
     Rectangle {
@@ -84,7 +84,7 @@ Rectangle {
         anchors.rightMargin: root.radius
         anchors.topMargin: 2
         height: 1
-        color: root.materia ? root.tone(root.material.highlight) : "transparent"
+        color: root.material ? root.tone(root.material.highlight) : "transparent"
     }
 
     // Cheap native glass bevel, below content: no framebuffer or blur per card.

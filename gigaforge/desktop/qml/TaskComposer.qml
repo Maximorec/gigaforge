@@ -8,6 +8,7 @@ GlassCard {
     property var host
     property real workspaceWidth: 0
     property alias inputField: composer
+    readonly property bool chatSurface: host.chatSurface
     readonly property bool compactDock: root.host.height < 1180 || root.workspaceWidth < 1450
     readonly property color ink: root.host.ink
     readonly property color inkSoft: root.host.inkSoft
@@ -27,17 +28,22 @@ GlassCard {
     }
     visible: root.host.activePage !== "settings" && root.host.activePage !== "files"
     Layout.fillWidth: true
+    Layout.maximumWidth: chatSurface ? root.host.readingWidth : Infinity
+    Layout.alignment: Qt.AlignHCenter
     Layout.preferredHeight: (root.compactDock
         ? (bridge.mode === "chat" ? 112 : bridge.mode === "goal" ? 160 : 138)
         : (bridge.mode === "chat" ? 136 : bridge.mode === "goal" ? 192 : 166))
+        + (chatSurface ? Math.min(104, Math.max(0, Math.ceil(composer.contentHeight) - 36)) : 0)
         + (bridge.attachments.length ? (root.compactDock ? 22 : 32) : 0)
         + (root.host.adaptiveWorkspaceIntent !== "general"
             ? (root.compactDock ? 20 : 30) : 0)
     Layout.leftMargin: 16 * root.host.densityScale
     Layout.rightMargin: 16 * root.host.densityScale
     Layout.bottomMargin: 14 * root.host.densityScale
-    inset: root.compactDock ? 8 : 14
-    glass: true
+    inset: chatSurface ? 12 : root.compactDock ? 8 : 14
+    glass: !chatSurface
+    surface: chatSurface ? Qt.tint(themeTokens.field, themeTokens.surface2) : "transparent"
+    border.color: chatSurface && composer.activeFocus ? themeTokens.primaryInk : themeTokens.lineStrong
     ColumnLayout {
         anchors.fill: parent
         spacing: (root.compactDock ? 3 : 7) * root.host.densityScale
@@ -324,7 +330,7 @@ GlassCard {
         }
         RowLayout {
             objectName: "composerProjectContext"
-            visible: root.host.appliedWorkspaceIntent !== "writing"
+            visible: !root.chatSurface && root.host.appliedWorkspaceIntent !== "writing"
             Layout.fillWidth: true
             Layout.preferredHeight: visible ? (root.compactDock ? 20 : 26) * root.host.densityScale : 0
             spacing: 7 * root.host.densityScale
@@ -397,48 +403,56 @@ GlassCard {
             textScale: root.host.textScale
             onRemoveRequested: function(path) { bridge.removeAttachment(path) }
         }
-        TextArea {
-            id: composer
-            objectName: "taskComposer"
-            Accessible.name: root.host.tr("Описание задачи", "Task description")
+        ScrollView {
+            objectName: "composerViewport"
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: (root.compactDock ? 38 : 50) * root.host.densityScale
-            onTextChanged: {
-                const cleaned = bridge.consumeGoalCommand(text)
-                if (cleaned !== text) {
-                    text = cleaned
-                    cursorPosition = text.length
-                    return
+            contentWidth: availableWidth
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+            TextArea {
+                id: composer
+                objectName: "taskComposer"
+                Accessible.name: root.chatSurface ? root.host.tr("Сообщение", "Message")
+                    : root.host.tr("Описание задачи", "Task description")
+                onTextChanged: {
+                    const cleaned = bridge.consumeGoalCommand(text)
+                    if (cleaned !== text) {
+                        text = cleaned
+                        cursorPosition = text.length
+                        return
+                    }
+                    root.promptEdited()
                 }
-                root.promptEdited()
-            }
-            placeholderText: root.host.lang === "en"
-                ? (bridge.mode === "chat"
-                    ? "Message… · /goal switches to Goal mode"
-                    : bridge.mode === "agent"
-                        ? "Describe a task for one development cycle…"
-                        : "State the outcome and how to verify it…")
-                : (bridge.mode === "chat"
-                    ? "Сообщение… · /goal переключает в режим «Цель»"
-                    : bridge.mode === "agent"
-                        ? "Опишите задачу для одного цикла разработки…"
-                        : "Опишите результат и как его проверить…")
-            placeholderTextColor: themeTokens.ink3
-            wrapMode: TextEdit.Wrap
-            selectByMouse: true
-            color: themeTokens.ink
-            font.pixelSize: Math.round((root.compactDock ? 13 : 14) * root.host.textScale)
-            background: Rectangle {
-                radius: themeTokens.radiusControl
-                color: parent.activeFocus ? themeTokens.surface2 : "transparent"
-                border.color: "transparent"
-                border.width: 0
-            }
-            Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Return && !(event.modifiers & Qt.ShiftModifier)) {
-                    submitAction.submitFromField()
-                    event.accepted = true
+                placeholderText: root.host.lang === "en"
+                    ? (bridge.mode === "chat"
+                        ? "Write a message or attach a file…"
+                        : bridge.mode === "agent"
+                            ? "Describe a task for one development cycle…"
+                            : "State the outcome and how to verify it…")
+                    : (bridge.mode === "chat"
+                        ? "Напишите сообщение или прикрепите файл…"
+                        : bridge.mode === "agent"
+                            ? "Опишите задачу для одного цикла разработки…"
+                            : "Опишите результат и как его проверить…")
+                placeholderTextColor: themeTokens.ink3
+                wrapMode: TextEdit.Wrap
+                selectByMouse: true
+                color: themeTokens.ink
+                font.pixelSize: Math.round((root.compactDock ? 13 : 14) * root.host.textScale)
+                background: Rectangle {
+                    radius: themeTokens.radiusControl
+                    color: parent.activeFocus && !root.chatSurface ? themeTokens.surface2 : "transparent"
+                    border.color: "transparent"
+                    border.width: 0
+                }
+                Keys.onPressed: function(event) {
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                        submitAction.submitFromField()
+                        event.accepted = true
+                    }
                 }
             }
         }
@@ -455,7 +469,7 @@ GlassCard {
                 objectName: "taskModeSelector"
                 objectNamePrefix: "modeButton_"
                 Layout.preferredWidth: root.workspaceWidth < 550 ? 148 * root.host.densityScale
-                    : Math.round(157 * Math.max(root.host.densityScale, root.host.textScale * root.host.densityScale))
+                    : Math.round((root.chatSurface ? 196 : 157) * Math.max(root.host.densityScale, root.host.textScale * root.host.densityScale))
                 Layout.preferredHeight: (root.compactDock ? 28 : 34) * root.host.densityScale
                 mode: bridge.mode
                 language: root.host.lang
@@ -552,15 +566,16 @@ GlassCard {
             }
             Item { Layout.fillWidth: true }
             Text {
-                visible: root.workspaceWidth >= 740
+                objectName: "composerStatus"
+                visible: root.workspaceWidth >= 615 && (!root.chatSurface || root.host.showConnectionState)
                 font.family: themeTokens.text
                 text: !bridge.running && root.host.showConnectionState
                     ? root.host.connectionLabel : root.host.displayStatusText
                 textFormat: Text.PlainText
                 color: inkSoft
-                font.pixelSize: Math.round(9.5 * root.host.textScale)
+                font.pixelSize: Math.round((root.chatSurface ? 10.5 : 9.5) * root.host.textScale)
                 elide: Text.ElideRight
-                Layout.maximumWidth: 180
+                Layout.maximumWidth: 210
             }
             SubmitDraftButton {
                 id: submitAction

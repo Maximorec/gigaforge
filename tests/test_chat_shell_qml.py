@@ -132,6 +132,10 @@ def _launch():
         for wide in (False, True):
             if wide:
                 window.resize(1540, 980)
+                QTest.qWait(50)
+                assert not item("forgeAgentNetwork").isVisible()
+                key(Qt.Key_G, Qt.ControlModifier | Qt.ShiftModifier)
+                assert item("transcriptFindInput").hasActiveFocus()
             deadline = monotonic() + 10
             while item("forgeAgentNetwork").isVisible() != wide or not match_in_view():
                 assert monotonic() < deadline, "Selected text did not reach the viewport"
