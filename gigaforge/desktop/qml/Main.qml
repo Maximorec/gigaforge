@@ -50,7 +50,8 @@ ApplicationWindow {
     }
 
     property var jubileeVisualSettings: JubileeReference.unifiedVisual(visualSettingsStore.values)
-    readonly property string jubileeDesignRevision: "Unified / 2 · Adaptive performance"
+    readonly property string jubileeDesignRevision: "Unified / 3 · Stable workspace"
+    readonly property bool safeGraphics: jubileeVisualSettings.safeGraphics === true
     readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
         && jubileeVisualSettings.sculptedAnatomy === true
     readonly property bool semanticColorEnabled: bridge.appearanceTheme === "jubilee"

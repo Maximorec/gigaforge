@@ -31,15 +31,20 @@ Item {
     property int staticPolls: 0
     property real referenceLod: 1
     property string lastSnapshot: ""
+    property bool lastSnapshotActive: true
+    readonly property bool hostActive: !!fieldHost && fieldHost.active && fieldHost.visible && fieldHost.windowActive
     enabled: false
     focus: false
 
     function submit() {
         if (failed || !fieldHost || !loaded) return
         if (pending) {
+            if (!hostActive) { pendingTicks = 0; return }
             if (++pendingTicks > 40) fail("javascript-timeout")
             return
         }
+        // Send one pause, then stop serializing geometry in the background.
+        if (!hostActive && !lastSnapshotActive) return
         const snapshot = fieldHost.photonicSnapshot()
         const payload = JSON.stringify(snapshot)
         // Static fields need no repeated repaint; still poll health while moving.
@@ -47,6 +52,7 @@ Item {
         if (!unchanged) staticPolls = 0
         if (unchanged && (!snapshot.motion || snapshot.active === false) && ++staticPolls > 3) return
         lastSnapshot = payload
+        lastSnapshotActive = snapshot.active !== false
         pending = true; pendingTicks = 0
         // The serialized payload is data, never concatenated source from a user.
         const script = unchanged ? "JSON.stringify(window.GFPhotonicHost.report())"
@@ -68,7 +74,7 @@ Item {
                     compositionMode = report.attention ? String(report.attention.mode || "") : ""
                     compositionGains = report.composition || ({})
                     harmoniaStats = report.harmonia || null
-                } else if (++startupTicks > 100) fail("no-first-frame")
+                } else if (hostActive && ++startupTicks > 100) fail("no-first-frame")
             } catch (e) { fail("invalid-render-report") }
         })
     }
@@ -107,7 +113,7 @@ Item {
         repeat: true
         running: !layer.failed
         onTriggered: {
-            if (!layer.loaded && ++layer.startupTicks > 150) layer.fail("local-page-timeout")
+            if (!layer.loaded && layer.hostActive && ++layer.startupTicks > 150) layer.fail("local-page-timeout")
             layer.submit()
         }
     }

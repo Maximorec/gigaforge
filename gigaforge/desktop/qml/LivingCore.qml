@@ -27,6 +27,7 @@ Item {
     readonly property real phase: sharedClock
         ? (motionEnabled && active ? Window.window.jubileeFieldPhase : 0) : localPhase
     readonly property bool animateCore: motionEnabled && active && visible
+        && (!Window.window || (Window.window.active && Window.window.safeGraphics !== true))
         && (!Window.window || Window.window.active)
 
     readonly property real boundedEnergy: Math.max(0, Math.min(1, energy))

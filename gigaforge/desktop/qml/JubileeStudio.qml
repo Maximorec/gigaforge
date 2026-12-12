@@ -8,6 +8,7 @@ Item {
     property var host
     property var visualSettings: ({})
     signal visualSettingsEdited(var values)
+    implicitHeight: controls.implicitHeight
 
     function setValue(key, value) {
         const next = Object.assign({}, visualSettings)
@@ -25,6 +26,7 @@ Item {
     }
 
     ColumnLayout {
+        id: controls
         anchors.fill: parent
         spacing: 10 * root.host.densityScale
         Text {
@@ -52,6 +54,7 @@ Item {
         }
         CheckBox {
             text: root.tr("Анимация света", "Light animation")
+            enabled: root.visualSettings.safeGraphics !== true
             checked: root.visualSettings.motion !== false
             onToggled: root.setValue("motion", checked)
             Accessible.description: root.tr("Системная настройка уменьшенного движения также действует.", "The global reduced-motion setting still applies.")
@@ -70,6 +73,7 @@ Item {
                     elide: Text.ElideRight
                 }
                 Slider {
+                    enabled: root.visualSettings.safeGraphics !== true
                     Layout.fillWidth: true
                     from: 0
                     to: modelData.max
@@ -96,6 +100,7 @@ Item {
                 Layout.fillWidth: true
             }
             ComboBox {
+                enabled: root.visualSettings.safeGraphics !== true
                 textRole: "label"
                 valueRole: "key"
                 model: [
@@ -120,6 +125,20 @@ Item {
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
+        CheckBox {
+            text: root.tr("Безопасная графика", "Safe graphics")
+            checked: root.visualSettings.safeGraphics === true
+            onToggled: root.setValue("safeGraphics", checked)
+            Accessible.description: root.tr("Статический фон без WebEngine и световых шейдеров.", "Static background without WebEngine or light shaders.")
+        }
+        Text {
+            visible: root.visualSettings.safeGraphics === true
+            text: root.tr("Световая анимация приостановлена; чат, код и агенты работают как обычно.", "Light animation paused; chat, code and agents work normally.")
+            color: tokens.ink2
+            font.pixelSize: Math.round(10 * root.host.textScale)
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
         Text {
             text: root.tr("Рендерер: ", "Renderer: ") + root.host.graphicsRenderer
             color: root.host.photonicReferenceActive ? tokens.primary : tokens.ink2
@@ -132,6 +151,8 @@ Item {
         Text {
             visible: root.host.graphicsReferenceStatus !== "ready"
                 && root.host.graphicsReferenceStatus !== "inactive-theme"
+                && root.host.graphicsReferenceStatus !== "safe-graphics"
+                && root.host.graphicsReferenceStatus !== "light-off"
             text: root.tr("Оригинальный световой движок пока не подтверждён: ", "Original light engine not yet confirmed: ")
                 + root.host.graphicsReferenceStatus
             color: tokens.ink2
@@ -153,6 +174,5 @@ Item {
                 onClicked: root.visualSettingsEdited(JubileeReference.resetUnifiedVisual(root.visualSettings))
             }
         }
-        Item { Layout.fillHeight: true }
     }
 }

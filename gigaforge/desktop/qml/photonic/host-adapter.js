@@ -11,6 +11,7 @@
   const morphOn=()=>snapshot?.spatialMorph===true;
   let snapshot = null, geometryKey = '', maskKey = '', settingsKey = '', first = true;
   let rendered = 0, geometryBuilds=0, failure = '', hostFocus = null, lastClick=0;
+  let maskPending=false, maskBuilds=0;
   const originalAgentColor=getAgentColor;
   getAgentColor = i => {const c=snapshot?.colors?.[i];return typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c)?c:originalAgentColor(i);};
   // Use the reference's eight-sample glow on its actual spline. The real host
@@ -135,7 +136,7 @@
   // Never run the expensive browser renderer at display-refresh speed.
   frame = now => {
     raf=0;
-    if(!visible||performanceState.halted||!snapshot)return;
+    if(!visible||performanceState.halted||!snapshot||snapshot.active===false||document.hidden)return;
     const moving=motionAllowed(), needsFrame=geoPending||dirty||moving;
     if(!needsFrame)return;
     hostMode=JubileeBudget.select(performanceState,requestedQuality,!!gpuFailure);
@@ -144,6 +145,8 @@
     }
     const previous=hostLastFrame, before=performance.now();
     hostLastFrame=now;
+    if(previous===null)last=now; // Resume without a phase jump.
+    dirty=true; // The outer scheduler owns the frame gate.
     // Apply the effective quality before allocating textures and drawing.
     if(cfg.quality!==performanceState.level){cfg.quality=performanceState.level;geoPending=true;}
     originalFrame(now);
@@ -173,6 +176,7 @@
   rect = el => snapshot ? (el ? validRect(snapshot.rects[el.matches('.graph-node') ? 'node'+el.dataset.agent : el.id]) : null) : originalRect(el);
   mask = (el,pad=0) => { if (!snapshot) originalMask(el,pad); };
   function applyHostMasks(){
+    maskPending=false; maskBuilds++;
     masks=(snapshot.masks||[]).map(v=>{const r=validRect(v);return r?{...r,pad:Number.isFinite(v.pad)?v.pad:0}:null;}).filter(Boolean);
     rebuildReadMask();
   }
@@ -209,6 +213,7 @@
     }
   };
   draw = () => { if (!snapshot) return; try {
+    if(maskPending)applyHostMasks();
     if(semanticOn()){
       advanceClock(clock,simTime,behavior().pulse,choreography().flow,choreography().dir);
       // Allocate the full set of original phase-specific routes once. Fade
@@ -227,7 +232,7 @@
       harmonyReport={raw:result.raw,allocated:result.allocated,cap:result.globalCap,groups:result.groups,zeroRoutes:result.suppressed};
     }else{harmonyReport=null;for(const r of routes)r.harmonyGain=1;}
     originalDraw(); luxCanvas=!!(luxLive&&!gpuActive&&cfg.intensity>0&&LuxOptics.scatter(canvas,readMaskCanvas,cfg.bloom>0?luxLive:{...luxLive,near:0,far:0},dpr,effectBudget.optics)); rendered++; failure='';} catch(e) {failure=String(e);cfg.motion=false; console.error(e); } };
-  function report(){return {ok:rendered>0&&!failure,frames:rendered,error:failure,renderer:rendererLabel(),gpuFailure,performance:{requested:requestedQuality,effective:performanceState.level,halted:performanceState.halted,frameMs:frameMetrics.ms},phase:simTime,geometryBuilds,harmonia:harmonyReport,morph:{enabled:morphOn(),active:morphActive.length,revision:morphRevision,retiring:routes.filter(r=>r.retired).length},lux:luxOn()?{...luxLive,canvasScattering:luxCanvas,mode:gpuActive?'GPU':'SDR'}:null,routes:routes.length,lod:effectiveScale,composition:snapshot?.compositionEnabled?{...compositionGains}:null,attention:smartPlan?{mode:smartPlan.mode,primary:smartPlan.primary,activeCount:smartPlan.activeCount}:null,semantic:semanticOn()?{activity:snapshot.semantic.activity,tint:liveTint,choreo:{...liveChoreo},width:semanticLive.width,transport:clock.transport,pulse:clock.pulse,phaseWeights:[...phaseWeights],agentGains:[...agentGains]}:null};}
+  function report(){return {ok:rendered>0&&!failure,frames:rendered,error:failure,renderer:rendererLabel(),gpuFailure,performance:{requested:requestedQuality,effective:performanceState.level,halted:performanceState.halted,frameMs:frameMetrics.ms},phase:simTime,geometryBuilds,maskBuilds,harmonia:harmonyReport,morph:{enabled:morphOn(),active:morphActive.length,revision:morphRevision,retiring:routes.filter(r=>r.retired).length},lux:luxOn()?{...luxLive,canvasScattering:luxCanvas,mode:gpuActive?'GPU':'SDR'}:null,routes:routes.length,lod:effectiveScale,composition:snapshot?.compositionEnabled?{...compositionGains}:null,attention:smartPlan?{mode:smartPlan.mode,primary:smartPlan.primary,activeCount:smartPlan.activeCount}:null,semantic:semanticOn()?{activity:snapshot.semantic.activity,tint:liveTint,choreo:{...liveChoreo},width:semanticLive.width,transport:clock.transport,pulse:clock.pulse,phaseWeights:[...phaseWeights],agentGains:[...agentGains]}:null};}
   window.GFPhotonicHost = {
     update(input) {
       if(performanceState.halted)return report();
@@ -254,12 +259,16 @@
       if(desc?.configurable && !Object.hasOwn(document,'activeElement')) Object.defineProperty(document,'activeElement',{configurable:true,get:()=>snapshot?.typing?$('prompt'):smartOn()&&smartPlan&&roleRectsKeys[smartPlan.primary]?$(roleRectsKeys[smartPlan.primary]):desc.get.call(document)});
       const mk=JSON.stringify(input.masks);
       if(gk!==geometryKey){geometryKey=gk;geoPending=true;}
-      else if(morphOn()&&mk!==maskKey&&!geoPending)applyHostMasks();
+      else if(morphOn()&&mk!==maskKey)maskPending=true;
       maskKey=mk;
       if(first){first=false;last=0;}
       if(input.active===false || !cfg.motion){interactions=[];pointerField.press=0;}
       if(cfg.motion && input.active!==false) for(const click of (input.clicks||[])){if(Number.isFinite(click.id)&&click.id>lastClick && Number.isFinite(click.x)&&Number.isFinite(click.y)){lastClick=click.id;if(!Number.isFinite(click.timestamp)||Date.now()-click.timestamp>1200)continue;pushInteractionRect({cx:click.x,cy:click.y,w:1,h:1},'click',1.05,getStateColor());}}
-      if(input.active===false)hostLastFrame=null;
+      if(input.active===false){
+        hostLastFrame=null;dirty=true;
+        if(raf)cancelAnimationFrame(raf);raf=0;
+        return report();
+      }
       wake(); return report();
     },
     report,
@@ -267,6 +276,7 @@
     // The standalone immutable reference retains its original HDR behavior.
     safeLdr:()=>!!snapshot?.harmonia,
     pixelBudget:()=>snapshot?.harmonia?hostMode.pixels:2800000,
+    canvasBudget:q=>snapshot?.harmonia?{fibers:Math.min(q.fibers,18),steps:Math.min(q.steps,64),particles:Math.min(q.particles,15)}:q,
     semanticOn,
     luxSettings:()=>luxOn()?luxLive:null,
     morphRevision:()=>morphRevision,

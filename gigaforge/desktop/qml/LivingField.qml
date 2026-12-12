@@ -22,7 +22,9 @@ Item {
     // optional WebEngine module must never prevent the native shell loading.
     property bool referenceAllowed: typeof referenceWebEngineAvailable !== "undefined" && referenceWebEngineAvailable
     property string referenceFailure: ""
-    readonly property bool referenceRequested: themeName === "jubilee"
+    readonly property bool safeGraphics: setting("safeGraphics", false) === true
+    readonly property bool conservativeGraphics: safeGraphics || referenceFailure.length > 0
+    readonly property bool referenceRequested: themeName === "jubilee" && !safeGraphics && Number(setting("intensity", 100)) > 0
         && ["auto", "reference", "reference-canvas"].indexOf(String(setting("renderer", "auto"))) >= 0
     readonly property bool useReferenceField: referenceLoader.status === Loader.Ready
         && referenceLoader.item && referenceLoader.item.usable && !referenceLoader.item.failed
@@ -147,6 +149,7 @@ Item {
     }
 
     function requestGpuMaskPaint() {
+        if (!useGpuField) return
         beginSceneRectPass()
         const names = ["pageHeading", "forgeChatPane", "forgeAgentNetwork",
             "contextPane", "taskComposerPanel", "topbarNavigationRow",
@@ -1106,9 +1109,9 @@ Item {
     }
 
     readonly property var qualityProfile: JubileeReference.qualities[
-        String(setting("quality", "balanced"))
+        conservativeGraphics ? "eco" : String(setting("quality", "balanced"))
     ] || JubileeReference.qualities.balanced
-    readonly property bool effectiveMotionEnabled: motionEnabled
+    readonly property bool effectiveMotionEnabled: motionEnabled && !conservativeGraphics
         && setting("motion", true) !== false
 
     readonly property bool hardwareRendering: GraphicsInfo.api !== GraphicsInfo.Software
@@ -1181,11 +1184,11 @@ Item {
             state:state===undefined?0:state,view:workMode,typing:typing,reading:reading,smartComposition:setting("smartComposition",false),spatialMorph:setting("spatialMorph",false),luxOptics:setting("luxOptics",false),harmonia:setting("harmonia",false),
             semantic:{activity:semanticActivity.activity || "neutral",family:semanticActivity.family || "neutral",mode:semanticActivity.mode || "",parallel:!!semanticActivity.parallel}, activeAgents:activeAgents, semanticEnabled:setting("semanticChoreography",true), compositionEnabled:setting("aureaComposition",false),
             motion:effectiveMotionEnabled,active:active&&visible&&windowActive,
-            pointer:pointerStrength>0.02?{x:pointerX*width,y:pointerY*height,active:true}:{x:0,y:0,active:false},
+            pointer:effectiveMotionEnabled && Number(setting("speed", 100)) > 0 && pointerStrength>0.02?{x:pointerX*width,y:pointerY*height,active:true}:{x:0,y:0,active:false},
             focus:photonicFocusPayload(focusRect),
             clicks:photonicClicks}
     }
-    readonly property bool useGpuField: !useReferenceField && hardwareRendering
+    readonly property bool useGpuField: !useReferenceField && !conservativeGraphics && fieldIntensity > 0 && hardwareRendering
         && setting("renderer", "auto") !== "canvas"
         && gpuField.status !== ShaderEffect.Error
         && gpuFieldComposite.status !== ShaderEffect.Error
@@ -1198,6 +1201,8 @@ Item {
         : hardwareRendering && setting("renderer", "auto") !== "canvas"
             ? "Canvas 2D · QSB fallback" : "Canvas 2D"
     readonly property string referenceStatus: themeName !== "jubilee" ? "inactive-theme"
+        : safeGraphics ? "safe-graphics"
+        : Number(setting("intensity", 100)) <= 0 ? "light-off"
         : !referenceRequested ? "native-selected"
         : !referenceAllowed ? "webengine-not-initialized"
         : !hardwareRendering ? "qt-software-backend"
@@ -1205,7 +1210,9 @@ Item {
         : referenceLoader.status === Loader.Error ? "qml-loader-error"
         : referenceLoader.item && referenceLoader.item.failed ? referenceLoader.item.failureReason
         : useReferenceField ? "ready" : "starting"
-    readonly property string rendererName: useReferenceField ? referenceLoader.item.rendererName
+    readonly property string rendererName: safeGraphics ? "Static · safe graphics"
+        : fieldIntensity <= 0 ? "Static · light off"
+        : useReferenceField ? referenceLoader.item.rendererName
         : referenceStatus === "inactive-theme" || referenceStatus === "native-selected" ? nativeRendererName
         : nativeRendererName + " · " + referenceStatus
     readonly property real deviceScale: Window.window ? Math.max(1, Window.window.devicePixelRatio) : 1
@@ -1250,10 +1257,10 @@ Item {
         * (loadPressure === 0 ? 1.0 : loadPressure === 1 ? 1.25 : 1.55))
     readonly property string qualityState: loadPressure === 0 ? "full"
         : loadPressure === 1 ? "reduced" : "economy"
-    readonly property real fieldIntensity: (themeName === "jubilee" ? 1.0
+    readonly property real fieldIntensity: safeGraphics ? 0 : (themeName === "jubilee" ? 1.0
         : themeName === "graphite" ? 0.86
         : themeName === "verdant" ? 0.72 : 0.55)
-        * Math.max(0, Math.min(1.5, Number(setting("intensity", 100)) / 100)) * contextCalm
+        * Math.max(0, Math.min(conservativeGraphics ? 0.35 : 1.5, Number(setting("intensity", 100)) / 100)) * contextCalm
     readonly property bool windowActive: !Window.window || Window.window.active
     readonly property bool shouldAnimate: effectiveMotionEnabled && active && visible && windowActive
         && fieldIntensity > 0 && Number(setting("speed", 100)) > 0
@@ -1612,7 +1619,7 @@ Item {
         height: Math.max(1, root.height * root.renderScale)
         scale: root.renderScale > 0 ? 1 / root.renderScale : 1
         transformOrigin: Item.TopLeft
-        visible: !root.useReferenceField && !root.useGpuField
+        visible: !root.useReferenceField && !root.useGpuField && root.fieldIntensity > 0
         z: 2
         renderStrategy: Canvas.Cooperative
         antialiasing: true
@@ -2380,7 +2387,9 @@ Item {
         if (windowActive) Qt.callLater(root.refreshSceneTargets)
     }
     onWorkModeChanged: Qt.callLater(root.refreshSceneTargets)
-    onUseReferenceFieldChanged: { resetAdaptiveSampler(); if (!useReferenceField) canvasField.requestPaint() }
+    onSafeGraphicsChanged: { if (safeGraphics) referenceFailure = "" }
+    onUseReferenceFieldChanged: { resetAdaptiveSampler(); if (!useReferenceField && fieldIntensity > 0) canvasField.requestPaint() }
+    onUseGpuFieldChanged: if (useGpuField) Qt.callLater(root.requestGpuMaskPaint)
     onFieldIntensityChanged: if (!useReferenceField && !useGpuField) canvasField.requestPaint()
     onRenderScaleChanged: Qt.callLater(root.refreshSceneTargets)
     onWidthChanged: { resetAdaptiveSampler(); Qt.callLater(root.refreshSceneTargets) }

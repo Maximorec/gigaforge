@@ -194,6 +194,7 @@ function unifiedVisual(values) {
             next[key] = previous[key]
     // Cap legacy presentation intensity; keep accessibility and layout intact.
     next.intensity = Math.min(100, next.intensity)
+    next.safeGraphics = !!values && values.safeGraphics === true
     return next
 }
 
@@ -202,6 +203,8 @@ function resetUnifiedVisual(values) {
     const previous = sanitizeVisual(values)
     for (const key of ["motion", "left", "right", "compact", "ctx", "graphShare"])
         next[key] = previous[key]
+    // Resetting aesthetics must not unexpectedly restart an unsafe GPU path.
+    next.safeGraphics = !!values && values.safeGraphics === true
     return next
 }
 

@@ -110,7 +110,7 @@ Item {
                             root.visualSettingsEdited(values)
                         }
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 340 * root.host.densityScale
+                        Layout.preferredHeight: implicitHeight
                     }
 
                     Item { Layout.fillWidth: true; height: 16 }

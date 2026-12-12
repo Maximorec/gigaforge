@@ -67,3 +67,9 @@ const restored = ctx.resetUnifiedVisual(stale);
 assert.equal(restored.motion,false);
 assert.equal(restored.intensity,ctx.factoryVisual().intensity);
 console.log("PASS studio profile validation, accessibility preferences and legacy presets");
+
+assert.equal(ctx.unifiedVisual({safeGraphics:true, motion:true}).safeGraphics,true);
+assert.equal(ctx.unifiedVisual({safeGraphics:"true"}).safeGraphics,false);
+assert.equal(ctx.unifiedVisual({safeGraphics:true}).motion,true);
+assert.equal(ctx.resetUnifiedVisual({safeGraphics:true}).safeGraphics,true);
+assert.equal(ctx.unifiedVisual(ctx.unifiedVisual({safeGraphics:true})).safeGraphics,true);

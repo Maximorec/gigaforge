@@ -38,7 +38,7 @@ Item {
         ? selectedAgent : null
     readonly property var runtimeEvents: traceAgent ? traceAgent.trace : evidence.events.slice().reverse()
     readonly property bool animateGraph: bridge.motionEnabled && root.visible && root.activeView === "graph"
-        && root.host.jubileeVisualSettings.motion !== false
+        && root.host.jubileeVisualSettings.motion !== false && root.host.jubileeVisualSettings.safeGraphics !== true
         && root.graphParticipants.some(function(agent) { return agent.state === "running" })
     // The global reference field owns the moving photonic connections when
     // available. The native graph retains restrained structural links.
