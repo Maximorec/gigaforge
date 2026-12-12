@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -14,6 +16,7 @@ Item {
     property string activePage: "forge"
     property bool projectsExpanded: false
     property bool collapsed: false
+    property bool motionEnabled: false
     property bool pendingDraft: false
     property var drafts: null
     property string draftLifetime: ""
@@ -140,6 +143,82 @@ Item {
         compact: bridge.density === "compact"
     }
 
+    // One destination control for both groups. The stripe, weight and
+    // selected semantics make the current location independent of hue.
+    component Destination: Button {
+        id: destination
+        required property var modelData
+        readonly property bool current: root.activePage === modelData.key
+        readonly property color accent: modelData.key === "explore" ? themeTokens.cobaltInk
+            : modelData.key === "orchestrate" ? themeTokens.lilacInk
+            : modelData.key === "files" ? themeTokens.amberInk
+            : modelData.key === "agents" ? themeTokens.mintInk : themeTokens.primaryInk
+
+        objectName: "sidebarDestination_" + modelData.key
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredHeight: (root.shortRail ? 34 : 39) * root.densityScale
+        padding: 0
+        leftPadding: 6
+        rightPadding: 6
+        Accessible.name: root.language === "en" ? modelData.labelEn : modelData.label
+        Accessible.selected: current
+        onClicked: root.navigateRequested(modelData.key)
+        background: Rectangle {
+            radius: themeTokens.radiusControl
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0
+                    color: destination.current || destination.down ? themeTokens.railActive
+                        : destination.hovered ? themeTokens.railHover : "transparent"
+                }
+                GradientStop { position: 1; color: destination.current ? themeTokens.railHover : "transparent" }
+            }
+            border.width: destination.visualFocus ? 2 : 1
+            border.color: destination.visualFocus ? themeTokens.primaryInk
+                : destination.current ? themeTokens.railLine : "transparent"
+            Rectangle {
+                x: 2
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 2
+                width: 3
+                height: destination.current ? 19 : destination.hovered ? 9 : 0
+                color: destination.accent
+                Behavior on height {
+                    enabled: root.motionEnabled
+                    NumberAnimation { duration: 155; easing.type: Easing.OutCubic }
+                }
+            }
+        }
+        contentItem: RowLayout {
+            spacing: 6
+            SmartIcon {
+                objectName: destination.modelData.key === "files" ? "notebookIcon" : ""
+                Layout.preferredWidth: 33
+                Layout.preferredHeight: 33
+                kind: destination.modelData.icon
+                ring: "transparent"
+                accent: destination.accent
+                scale: !root.motionEnabled ? 1 : destination.down ? 0.88 : destination.hovered ? 1.09 : 1
+                Behavior on scale {
+                    enabled: root.motionEnabled
+                    NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: destination.Accessible.name
+                color: destination.current || destination.hovered ? themeTokens.railInk : themeTokens.ink2
+                font.family: themeTokens.text
+                font.pixelSize: Math.round(12 * root.textScale)
+                font.bold: destination.current
+                elide: Text.ElideRight
+            }
+        }
+    }
+
     GlassCard {
         objectName: "sidebarSurface"
         materialRole: "navigation"
@@ -162,28 +241,78 @@ Item {
                 objectName: "sidebarHeader"
                 Layout.fillWidth: true
                 spacing: 8
-                Rectangle {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    radius: 9
-                    color: themeTokens.railActive
-                    Text {
-                        anchors.centerIn: parent
-                        text: "G"
-                        color: themeTokens.mintInk
-                        font.family: themeTokens.display
-                        font.pixelSize: Math.round(16 * root.textScale)
-                        font.bold: true
-                    }
-                }
-                Text {
-                    text: "GigaForge"
-                    elide: Text.ElideRight
-                    color: themeTokens.railInk
-                    font.family: themeTokens.display
-                    font.pixelSize: Math.round(14 * root.textScale)
-                    font.bold: true
+                Button {
+                    id: newChatButton
+                    objectName: "newChatButton"
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: 41 * root.densityScale
+                    padding: 0
+                    leftPadding: 8
+                    rightPadding: 8
+                    enabled: !bridge.running && !root.navigationBlocked
+                    Accessible.name: root.parkedNewChat ? root.tr("К черновику", "Resume draft")
+                        : root.tr("Новый чат", "New chat")
+                    Accessible.description: root.parkedNewChat ? root.draftLifetime : "Ctrl+N"
+                    ToolTip.visible: hovered || visualFocus
+                    ToolTip.text: Accessible.name + " · " + Accessible.description
+                    onClicked: root.newChatRequested()
+                    scale: root.motionEnabled && down ? 0.96 : 1
+                    Behavior on scale {
+                        enabled: root.motionEnabled
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
+                    background: Rectangle {
+                        radius: themeTokens.radiusInner
+                        border.color: newChatButton.visualFocus ? themeTokens.ink : themeTokens.railLine
+                        border.width: newChatButton.visualFocus ? 2 : 1
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop {
+                                position: 0
+                                color: !newChatButton.enabled ? themeTokens.railHover
+                                    : newChatButton.down ? themeTokens.newChatEnd : themeTokens.newChatStart
+                            }
+                            GradientStop {
+                                position: 1
+                                color: !newChatButton.enabled ? themeTokens.railLine
+                                    : newChatButton.hovered ? themeTokens.newChatStart : themeTokens.newChatEnd
+                                Behavior on color {
+                                    enabled: root.motionEnabled
+                                    ColorAnimation { duration: 160 }
+                                }
+                            }
+                        }
+                    }
+                    contentItem: RowLayout {
+                        spacing: 6
+                        SmartIcon {
+                            objectName: "newChatIcon"
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            kind: "chat"
+                            accent: newChatButton.enabled ? themeTokens.actionInk : themeTokens.railInk2
+                            ring: "transparent"
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: newChatButton.Accessible.name
+                            elide: Text.ElideRight
+                            color: newChatButton.enabled ? themeTokens.actionInk : themeTokens.railInk2
+                            font.family: themeTokens.text
+                            font.pixelSize: Math.round(12 * root.textScale)
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            visible: newChatButton.width > 145 && !root.parkedNewChat
+                            text: "+"
+                            color: newChatButton.enabled ? themeTokens.actionInk : themeTokens.railInk2
+                            font.family: themeTokens.text
+                            font.pixelSize: 20
+                            Accessible.ignored: true
+                        }
+                    }
                 }
                 Button {
                     id: collapseButton
@@ -208,64 +337,6 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                     }
                 }
-
-            }
-
-            Button {
-                id: newChatButton
-                objectName: "newChatButton"
-                Layout.fillWidth: true
-                Layout.preferredHeight: 36 * root.densityScale
-                enabled: !bridge.running && !root.navigationBlocked
-                Accessible.name: root.parkedNewChat ? root.tr("К черновику", "Resume draft")
-                    : root.tr("Новый чат", "New chat")
-                Accessible.description: root.parkedNewChat ? root.draftLifetime : "Ctrl+N"
-                ToolTip.visible: root.parkedNewChat && (hovered || visualFocus)
-                ToolTip.text: root.draftLifetime
-                onClicked: root.newChatRequested()
-                background: Rectangle {
-                    radius: 10
-                    color: parent.hovered ? themeTokens.railActive : themeTokens.railHover
-                    border.color: parent.visualFocus ? themeTokens.primaryInk : themeTokens.railLine
-                }
-                contentItem: RowLayout {
-                    spacing: 10
-                    Item {
-                        Layout.preferredWidth: 27
-                        Layout.preferredHeight: 27
-                        SmartIcon {
-                            objectName: "newChatIcon"
-                            anchors.fill: parent
-                            kind: "chat"
-                            accent: themeTokens.mintInk
-                            ring: "transparent"
-                        }
-                        Rectangle {
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            width: 11
-                            height: 11
-                            radius: 6
-                            color: themeTokens.rail
-                            border.color: themeTokens.railLine
-                            Text {
-                                anchors.centerIn: parent
-                                text: "+"
-                                color: themeTokens.mintInk
-                                font.pixelSize: Math.round(10 * root.textScale)
-                                font.bold: true
-                            }
-                        }
-                    }
-                    Text {
-                        text: newChatButton.Accessible.name
-                        color: themeTokens.railInk
-                        font.family: themeTokens.text
-                        font.pixelSize: Math.round(11.5 * root.textScale)
-                        font.weight: Font.DemiBold
-                        Layout.fillWidth: true
-                    }
-                }
             }
 
             ColumnLayout {
@@ -278,49 +349,7 @@ Item {
                         { key: "explore", label: "Deep Research", labelEn: "Deep Research", icon: "search" },
                         { key: "orchestrate", label: "Orchestrate", labelEn: "Orchestrate", icon: "plan" }
                     ]
-                    delegate: Button {
-                        required property var modelData
-                        objectName: "sidebarDestination_" + modelData.key
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: (root.shortRail ? 31 : 35) * root.densityScale
-                        padding: 0
-                        Accessible.name: root.language === "en" ? modelData.labelEn : modelData.label
-                        Accessible.selected: root.activePage === modelData.key
-                        onClicked: root.navigateRequested(modelData.key)
-                        background: Rectangle {
-                            radius: 9
-                            color: root.activePage === modelData.key
-                                ? themeTokens.railActive
-                                : parent.hovered ? themeTokens.railHover : "transparent"
-                            border.width: parent.visualFocus ? 2 : 1
-                            border.color: parent.visualFocus ? themeTokens.primaryInk
-                                : root.activePage === modelData.key ? themeTokens.railLine : "transparent"
-                        }
-                        contentItem: RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 6
-                            spacing: 7
-                            SmartIcon {
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
-                                kind: modelData.icon
-                                ring: "transparent"
-                                accent: root.activePage === modelData.key ? themeTokens.primaryInk : themeTokens.railInk2
-                            }
-                            Text {
-                                text: root.language === "en" ? modelData.labelEn : modelData.label
-                                color: root.activePage === modelData.key
-                                    ? themeTokens.railInk : themeTokens.railInk2
-                                font.family: themeTokens.text
-                                font.pixelSize: Math.round(10.5 * root.textScale)
-                                font.bold: root.activePage === modelData.key
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                        }
-                    }
-
+                    delegate: Destination {}
                 }
             }
 
@@ -339,49 +368,7 @@ Item {
                         { key: "files", label: "Файлы и редактор", labelEn: "Files & editor", icon: "notebook" },
                         { key: "agents", label: "Агенты", labelEn: "Agents", icon: "subagents" }
                     ]
-                    delegate: Button {
-                        required property var modelData
-                        objectName: "sidebarDestination_" + modelData.key
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: (root.shortRail ? 31 : 35) * root.densityScale
-                        padding: 0
-                        Accessible.name: root.language === "en" ? modelData.labelEn : modelData.label
-                        Accessible.selected: root.activePage === modelData.key
-                        onClicked: root.navigateRequested(modelData.key)
-                        background: Rectangle {
-                            radius: 9
-                            color: root.activePage === modelData.key
-                                ? themeTokens.railActive
-                                : parent.hovered ? themeTokens.railHover : "transparent"
-                            border.width: parent.visualFocus ? 2 : 1
-                            border.color: parent.visualFocus ? themeTokens.primaryInk
-                                : root.activePage === modelData.key ? themeTokens.railLine : "transparent"
-                        }
-                        contentItem: RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 6
-                            spacing: 7
-                            SmartIcon {
-                                objectName: modelData.key === "files" ? "notebookIcon" : ""
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
-                                kind: modelData.icon
-                                ring: "transparent"
-                                accent: root.activePage === modelData.key ? themeTokens.primaryInk : themeTokens.railInk2
-                            }
-                            Text {
-                                text: root.language === "en" ? modelData.labelEn : modelData.label
-                                color: root.activePage === modelData.key
-                                    ? themeTokens.railInk : themeTokens.railInk2
-                                font.family: themeTokens.text
-                                font.pixelSize: Math.round(10.5 * root.textScale)
-                                font.bold: root.activePage === modelData.key
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                        }
-                    }
+                    delegate: Destination {}
                 }
             }
 
@@ -513,6 +500,7 @@ Item {
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Button {
+                    id: projectRowButton
                     required property var modelData
                     required property int index
                     objectName: "projectFolder_" + index
@@ -529,9 +517,9 @@ Item {
                     }
                     background: Rectangle {
                         radius: 9
-                        color: modelData.active ? themeTokens.railActive : parent.hovered ? themeTokens.railHover : "transparent"
+                        color: projectRowButton.modelData.active ? themeTokens.railActive : parent.hovered ? themeTokens.railHover : "transparent"
                         border.color: parent.visualFocus ? themeTokens.primaryInk
-                            : modelData.active ? themeTokens.railLine : "transparent"
+                            : projectRowButton.modelData.active ? themeTokens.railLine : "transparent"
                         border.width: 1
                     }
                     contentItem: RowLayout {
@@ -540,11 +528,11 @@ Item {
                             Layout.preferredWidth: 20
                             Layout.preferredHeight: 20
                             radius: 6
-                            color: modelData.active ? themeTokens.railHover : themeTokens.rail2
+                            color: projectRowButton.modelData.active ? themeTokens.railHover : themeTokens.rail2
                             Text {
                                 anchors.centerIn: parent
                                 text: "▣"
-                                color: modelData.active ? themeTokens.mintGlow : themeTokens.railInk2
+                                color: projectRowButton.modelData.active ? themeTokens.mintGlow : themeTokens.railInk2
                                 font.pixelSize: Math.round(11 * root.textScale)
                             }
                         }
@@ -552,17 +540,17 @@ Item {
                             Layout.fillWidth: true
                             spacing: 0
                             Text {
-                                text: modelData.name
+                                text: projectRowButton.modelData.name
                                 textFormat: Text.PlainText
-                                color: modelData.active ? themeTokens.railInk : themeTokens.railInk2
+                                color: projectRowButton.modelData.active ? themeTokens.railInk : themeTokens.railInk2
                                 font.family: themeTokens.text
                                 font.pixelSize: Math.round(9.8 * root.textScale)
-                                font.bold: modelData.active
+                                font.bold: projectRowButton.modelData.active
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
                             Text {
-                                text: modelData.path
+                                text: projectRowButton.modelData.path
                                 textFormat: Text.PlainText
                                 color: themeTokens.railInk2
                                 font.family: themeTokens.mono
@@ -761,10 +749,10 @@ Item {
                     }
                     background: Rectangle {
                         radius: 9
-                        color: modelData.active ? themeTokens.railActive
+                        color: chatRowButton.modelData.active ? themeTokens.railActive
                             : parent.hovered || parent.highlightedResult ? themeTokens.railHover : "transparent"
                         border.color: parent.highlightedResult || parent.visualFocus ? themeTokens.primaryInk
-                            : modelData.active ? themeTokens.railLine : "transparent"
+                            : chatRowButton.modelData.active ? themeTokens.railLine : "transparent"
                         border.width: parent.visualFocus ? 2 : 1
                         Rectangle {
                             width: 3
@@ -772,7 +760,7 @@ Item {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             radius: 2
-                            color: modelData.active ? themeTokens.primaryInk : "transparent"
+                            color: chatRowButton.modelData.active ? themeTokens.primaryInk : "transparent"
                         }
                     }
                     contentItem: RowLayout {
@@ -781,9 +769,9 @@ Item {
                         anchors.leftMargin: 7 * root.densityScale
                         spacing: 4 * root.densityScale
                         TextField {
-                            objectName: root.renameSessionId === modelData.id
+                            objectName: root.renameSessionId === chatRowButton.modelData.id
                                 ? "renameChatTitleField" : ""
-                            visible: root.renameSessionId === modelData.id
+                            visible: root.renameSessionId === chatRowButton.modelData.id
                             enabled: visible && !bridge.running
                             Accessible.name: root.tr("Название чата", "Chat title")
                             maximumLength: 80
@@ -827,36 +815,36 @@ Item {
                             }
                         }
                         Text {
-                            objectName: "chatTitleText_" + modelData.id
-                            visible: root.renameSessionId !== modelData.id
-                            text: modelData.title
+                            objectName: "chatTitleText_" + chatRowButton.modelData.id
+                            visible: root.renameSessionId !== chatRowButton.modelData.id
+                            text: chatRowButton.modelData.title
                             textFormat: Text.PlainText
                             color: themeTokens.railInk
                             font.family: themeTokens.text
                             font.pixelSize: Math.max(11, Math.round(12 * root.textScale))
-                            font.bold: modelData.active
+                            font.bold: chatRowButton.modelData.active
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                         }
                         Text {
-                            objectName: "chatDraftBadge_" + modelData.id
-                            text: chatRowButton.parked ? root.tr("Черновик", "Draft") : modelData.count
+                            objectName: "chatDraftBadge_" + chatRowButton.modelData.id
+                            text: chatRowButton.parked ? root.tr("Черновик", "Draft") : chatRowButton.modelData.count
                             color: chatRowButton.parked ? themeTokens.amberInk : themeTokens.railInk2
                             font.family: chatRowButton.parked ? themeTokens.text : themeTokens.mono
                             font.pixelSize: Math.round((chatRowButton.parked ? 9.5 : 8.5) * root.textScale)
-                            visible: (!chatRowButton.showRename || chatRowButton.parked) && root.renameSessionId !== modelData.id
+                            visible: (!chatRowButton.showRename || chatRowButton.parked) && root.renameSessionId !== chatRowButton.modelData.id
                         }
                         Button {
                             id: renameChatButton
-                            objectName: "renameChatButton_" + modelData.id
+                            objectName: "renameChatButton_" + chatRowButton.modelData.id
                             Layout.preferredWidth: 25
                             Layout.preferredHeight: 25
-                            visible: chatRowButton.showRename && root.renameSessionId !== modelData.id
-                            Accessible.name: root.tr("Переименовать чат: ", "Rename chat: ") + modelData.title
+                            visible: chatRowButton.showRename && root.renameSessionId !== chatRowButton.modelData.id
+                            Accessible.name: root.tr("Переименовать чат: ", "Rename chat: ") + chatRowButton.modelData.title
                             ToolTip.visible: hovered
                             ToolTip.text: root.tr("Переименовать · F2", "Rename · F2")
-                            onClicked: root.beginChatRename(modelData)
+                            onClicked: root.beginChatRename(chatRowButton.modelData)
                             background: Rectangle {
                                 radius: 6
                                 color: parent.hovered ? themeTokens.railActive : "transparent"

@@ -168,6 +168,42 @@ def _launch():
         assert selector.property("mode") == "chat"
         assert composer.property("text") == "Черновик"
 
+        # Resizing a *previously expanded* toolbar must collapse captions,
+        # not let its old implicit minimum clip the last action. Exercise both
+        # composers on the smallest desktop, with all Goal actions present.
+        bridge = qmlEngine(window).rootContext().contextProperty("bridge")
+        bridge.setMode("goal")
+        window.resize(1024, 740)
+        key(Qt.Key_C, Qt.ControlModifier | Qt.ShiftModifier)
+        floating = item("floatingChatWindow")
+        assert floating.isVisible()
+        for density in ("compact", "airy"):
+            bridge.setDensity(density)
+            floating.setProperty("width", 850)
+            QTest.qWait(80)
+            assert item("floatingChatModeControl").property("showLabels")
+            floating.setProperty("width", 350)
+            QTest.qWait(80)
+            assert not item("floatingChatModeControl").property("showLabels")
+            for panel, names in (
+                (item("taskComposerPanel"), ("taskModeSelector", "attachFileButton",
+                   "subagentsButton", "goalHistoryButton", "composerSendButton")),
+                (floating, ("floatingChatModeControl", "floatingAttachFileButton",
+                   "floatingSubagentsButton", "floatingChatSendButton")),
+            ):
+                right = 0
+                for name in names:
+                    action = item(name)
+                    assert action.isVisible() and min(action.width(), action.height()) >= 36, name
+                    point = action.mapToItem(panel, QPointF(0, 0))
+                    assert point.x() >= right and 0 <= point.y() <= panel.height() - action.height(), name
+                    right = point.x() + action.width()
+                    assert right <= panel.width(), name
+            for name in ("attachFileIcon", "subagentsIcon", "floatingAttachFileIcon", "floatingSubagentsIcon"):
+                icon = item(name)
+                assert icon.isVisible() and icon.height() == icon.width() >= 22
+            assert composer.property("text") == "Черновик" and not bridge.running
+
     def probe():
         nonlocal completed
         try:

@@ -410,12 +410,12 @@ FloatingWindow {
                 Layout.preferredWidth: 54 * root.host.densityScale
                 Layout.preferredHeight: 21 * root.host.densityScale
                 radius: themeTokens.radiusPill
-                color: themeTokens.mintTint
+                color: themeTokens.amberTint
                 border.color: themeTokens.lineStrong
                 Text {
                     anchors.centerIn: parent
                     text: "GOAL"
-                    color: themeTokens.primaryDeep
+                    color: themeTokens.amberInk
                     font.family: themeTokens.text
                     font.pixelSize: Math.round(8.5 * root.host.textScale)
                     font.bold: true
@@ -505,87 +505,14 @@ FloatingWindow {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 5 * root.host.densityScale
-            Item {
-                objectName: "floatingChatModeSelector"
-                Layout.preferredWidth: 140 * root.host.densityScale
-                Layout.preferredHeight: 34 * root.host.densityScale
-                ModeSelector {
-                    objectName: "floatingChatModeControl"
-                    objectNamePrefix: "floatingChatModeButton_"
-                    anchors.fill: parent
-                    mode: bridge.mode
-                    language: root.host.lang
-                    textScale: root.host.textScale * root.host.densityScale
-                    densityScale: root.host.densityScale
-                    enabled: !bridge.running
-                    onModeSelected: function(value) { bridge.setMode(value) }
-                }
-            }
-            Button {
-                objectName: "floatingAttachFileButton"
-                Layout.preferredWidth: 44 * root.host.densityScale
-                Layout.preferredHeight: 40 * root.host.densityScale
-                enabled: !bridge.running
-                Accessible.name: root.host.tr("Прикрепить файл", "Attach a file")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onClicked: root.attachmentFileRequested()
-                background: Rectangle {
-                    radius: themeTokens.radiusControl
-                    color: parent.hovered ? themeTokens.surface2 : "transparent"
-                }
-                contentItem: SmartIcon {
-                    objectName: "floatingAttachFileIcon"
-                    anchors.centerIn: parent
-                    width: 28 * root.host.densityScale
-                    height: 28 * root.host.densityScale
-                    kind: "attach"
-                    accent: themeTokens.ink3
-                    ring: "transparent"
-                }
-            }
-            Item { Layout.fillWidth: true }
-            Button {
-                objectName: "floatingSubagentsButton"
-                visible: bridge.mode !== "chat"
-                enabled: !bridge.running
-                checkable: true
-                checked: bridge.useSubagents
-                Layout.preferredWidth: 44 * root.host.densityScale
-                Layout.preferredHeight: 40 * root.host.densityScale
-                Accessible.name: root.host.tr("Использовать субагентов", "Use subagents")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onToggled: bridge.setUseSubagents(checked)
-                background: Rectangle {
-                    radius: themeTokens.radiusControl
-                    color: parent.checked ? themeTokens.primaryTint
-                        : parent.hovered ? themeTokens.surface2 : "transparent"
-                    border.color: parent.checked ? themeTokens.lineStrong : "transparent"
-                }
-                contentItem: SmartIcon {
-                    objectName: "floatingSubagentsIcon"
-                    anchors.centerIn: parent
-                    width: 28 * root.host.densityScale
-                    height: 28 * root.host.densityScale
-                    kind: "subagents"
-                    accent: parent.checked ? themeTokens.primaryDeep : themeTokens.ink3
-                    selected: parent.checked
-                    ring: "transparent"
-                }
-            }
-            SubmitDraftButton {
-                id: submitAction
-                objectName: "floatingChatSendButton"
-                host: root.host
-                tokens: themeTokens
-                field: floatingChatComposer
-                Layout.preferredWidth: 108 * root.host.densityScale
-                onClicked: root.host.sendFloatingChatPrompt()
-            }
+        ComposerActions {
+            id: submitAction
+            host: root.host
+            tokens: themeTokens
+            field: floatingChatComposer
+            floating: true
+            onAttachmentRequested: root.attachmentFileRequested()
+            onSubmitRequested: root.host.sendFloatingChatPrompt()
         }
     }
 }

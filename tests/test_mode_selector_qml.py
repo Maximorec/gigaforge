@@ -76,10 +76,31 @@ ApplicationWindow {{
         QTest.keyClick(window, Qt.Key_Space)
         assert window.property("switches") == 2 and selector.property("mode") == "chat"
 
-        selector.setProperty("width", 140)
-        assert selector.property("showLabels") and not selector.property("showIcons")
-        selector.setProperty("width", 100)
-        assert not selector.property("showLabels") and selector.property("showIcons")
+        # Icons stay legible at all sizes; labels collapse together, without
+        # removing keyboard targets or changing their accessible names.
+        for width, labels in ((selector.property("expandedWidth"), True), (140, False), (100, False)):
+            selector.setProperty("width", width)
+            QTest.qWait(40)
+            assert selector.property("showLabels") is labels
+            for button in (chat, agent, goal):
+                icon = button.findChild(QObject, button.objectName() + "_glyph")
+                assert icon.isVisible() and 22 <= icon.width() <= button.width()
+                assert icon.property("kind") == button.objectName().split("_")[-1]
+                row = icon.parentItem()
+                assert row.width() <= button.width()
+                assert row.childItems()[1].isVisible() is labels
+        # A press moves the painted background, not the hit target. Motion-off
+        # still provides pressed feedback without a transform.
+        surface = next(child for child in chat.childItems() if child.property("pressure") is not None)
+        for enabled in (False, True):
+            selector.setProperty("motionEnabled", enabled)
+            QTest.mouseMove(window, window.geometry().center())
+            QTest.keyPress(window, Qt.Key_Space)
+            assert chat.property("down") and surface.property("pressure") == 1
+            assert (surface.scale() < 1) is enabled and chat.scale() == 1
+            QTest.keyRelease(window, Qt.Key_Space)
+            QTest.qWait(220)
+            assert surface.scale() == pytest.approx(1.0)
         selector.setProperty("language", "ru")
         assert agent.property("modeLabel") == "Агент"
         assert agent.property("modeDescription")

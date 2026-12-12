@@ -1736,7 +1736,7 @@ Item {
             ctx.globalAlpha = 1
         }
 
-        function flowFiber(ctx, startX, endX, centerY, amplitude, offset,
+        function flowFiber(ctx, frame, startX, endX, centerY, amplitude, offset,
                            phaseOffset, gradient, lineWidth, alpha) {
             const span = Math.max(1, endX - startX)
             const fiberSilk = Math.max(0.45, Math.min(1.35,
@@ -1744,11 +1744,11 @@ Item {
             const samples = Math.max(24, Math.round(root.qualityProfile.steps
                 * root.renderScale))
             ctx.beginPath()
-            ctx.moveTo(startX, flowY(startX, startX, endX, centerY,
+            ctx.moveTo(startX, flowY(frame, startX, startX, endX, centerY,
                 amplitude, offset, phaseOffset))
             for (let index = 1; index <= samples; index++) {
                 const x = startX + span * index / samples
-                ctx.lineTo(x, flowY(x, startX, endX, centerY,
+                ctx.lineTo(x, flowY(frame, x, startX, endX, centerY,
                     amplitude, offset, phaseOffset))
             }
             ctx.strokeStyle = gradient
@@ -1766,76 +1766,99 @@ Item {
             ctx.globalAlpha = 1
         }
 
-        function liquidSilkBand(ctx, startX, endX, centerY, amplitude,
-                                offsetA, offsetB, phaseA, phaseB, gradient) {
+        // Every strip shares an edge with the next. Sample each lane only once
+        // per paint (forces change over time), then reuse it for both fills and
+        // the highlight. Two rolling buffers, at most 2 × 53 coordinates.
+        function liquidSilkBands(ctx, frame, startX, endX, centerY, amplitude,
+                                 firstLane, bandCount, gradient) {
             const samples = Math.min(52, Math.max(24,
                 Math.round(root.qualityProfile.steps * 0.48)))
             const silk = Math.max(0, Math.min(1, Number(root.setting("fiberSilk", 90)) / 150))
-            if (silk <= 0)
+            if (silk <= 0 || !bandCount)
                 return
-
-            ctx.beginPath()
-            for (let index = 0; index <= samples; index++) {
-                const x = startX + (endX - startX) * index / samples
-                const y = flowY(x, startX, endX, centerY, amplitude, offsetA, phaseA)
-                if (index === 0)
-                    ctx.moveTo(x, y)
-                else
-                    ctx.lineTo(x, y)
+            const strokeWidth = Math.max(0.5, Number(root.setting("silkFolds", 95)) / 150 * 0.9)
+            const span = endX - startX
+            let previous = new Array(samples + 1), current = new Array(samples + 1)
+            for (let lane = 0; lane <= bandCount; lane++) {
+                const offset = (firstLane + lane) * height * 0.008
+                const phaseOffset = (firstLane + lane) * 0.12
+                for (let j = 0; j <= samples; j++) {
+                    const x = startX + span * j / samples
+                    current[j] = flowY(frame, x, startX, endX, centerY, amplitude, offset, phaseOffset)
+                }
+                if (lane > 0) {
+                    ctx.beginPath()
+                    ctx.moveTo(startX, previous[0])
+                    for (let j = 1; j <= samples; j++)
+                        ctx.lineTo(startX + span * j / samples, previous[j])
+                    for (let j = samples; j >= 0; j--)
+                        ctx.lineTo(startX + span * j / samples, current[j])
+                    ctx.closePath()
+                    ctx.fillStyle = gradient
+                    ctx.globalAlpha = Math.min(0.16, root.fieldIntensity * silk * 0.15)
+                    ctx.fill()
+                    ctx.beginPath()
+                    ctx.moveTo(startX, current[0])
+                    for (let j = 1; j <= samples; j++)
+                        ctx.lineTo(startX + span * j / samples, current[j])
+                    ctx.strokeStyle = gradient
+                    ctx.globalAlpha = Math.min(0.24, root.fieldIntensity * silk * 0.20)
+                    ctx.lineWidth = strokeWidth
+                    ctx.stroke()
+                }
+                const swap = previous
+                previous = current
+                current = swap
             }
-            for (let index = samples; index >= 0; index--) {
-                const x = startX + (endX - startX) * index / samples
-                ctx.lineTo(x, flowY(x, startX, endX, centerY,
-                    amplitude, offsetB, phaseB))
-            }
-            ctx.closePath()
-            ctx.fillStyle = gradient
-            ctx.globalAlpha = Math.min(0.16, root.fieldIntensity * silk * 0.15)
-            ctx.fill()
-
-            ctx.beginPath()
-            for (let index = 0; index <= samples; index++) {
-                const x = startX + (endX - startX) * index / samples
-                const y = flowY(x, startX, endX, centerY, amplitude, offsetB, phaseB)
-                if (index === 0)
-                    ctx.moveTo(x, y)
-                else
-                    ctx.lineTo(x, y)
-            }
-            ctx.strokeStyle = gradient
-            ctx.globalAlpha = Math.min(0.24, root.fieldIntensity * silk * 0.20)
-            ctx.lineWidth = Math.max(0.5,
-                Number(root.setting("silkFolds", 95)) / 150 * 0.9)
-            ctx.stroke()
             ctx.globalAlpha = 1
         }
 
-        function flowY(x, startX, endX, centerY, amplitude, offset, phaseOffset) {
+        // Snapshot non-spatial inputs once, just as the reference prepares a
+        // frame palette. No coefficient or pointer state is kept between paints.
+        function flowFrame() {
+            return {
+                time: root.phase, energy: root.energyLevel,
+                widthScale: Number(root.setting("flowWidth", 100)) / 100,
+                curvature: Number(root.setting("curvature", 100)) / 100,
+                turbulence: Number(root.setting("turbulence", 100)) / 100,
+                harmony: Number(root.setting("harmony", 85)) / 150,
+                aether: Number(root.setting("aetherFlow", 85)) / 150,
+                choreography: root.setting("choreography", true) ? 1 : 0.55,
+                topology: String(root.setting("topology", "adaptive")),
+                morph: Number(root.setting("topologyMorph", 100)),
+                signatures: root.setting("signatures", true),
+                reading: Number(root.setting("readingCalm", 85)),
+                depth: Number(root.setting("depth", 85)) / 100,
+                fluid: Number(root.setting("fluid", 70)) / 100,
+                force: root.effectiveMotionEnabled && root.setting("interactive", true)
+                    && (root.pointerStrength > 0 || root.interactions.length > 0 || !!frameFocus)
+            }
+        }
+
+        function flowY(frame, x, startX, endX, centerY, amplitude, offset, phaseOffset) {
             const span = Math.max(1, endX - startX)
             const u = Math.max(0, Math.min(1, (x - startX) / span))
-            const time = root.phase
+            const time = frame.time
             const lane = offset / Math.max(1, height * 0.008)
             const across = Math.max(-1, Math.min(1, lane * 0.24))
             const seed = lane
-            const widthScale = Number(root.setting("flowWidth", 100)) / 100
-            const curvature = Number(root.setting("curvature", 100)) / 100
-            const turbulence = Number(root.setting("turbulence", 100)) / 100
-            const harmony = Number(root.setting("harmony", 85)) / 150
-            const aether = Number(root.setting("aetherFlow", 85)) / 150
-            const choreography = root.setting("choreography", true) ? 1 : 0.55
-            const env = 0.20 + 0.91 * Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.82)
+            const widthScale = frame.widthScale, curvature = frame.curvature
+            const turbulence = frame.turbulence, harmony = frame.harmony
+            const aether = frame.aether, choreography = frame.choreography
+            const sinU = Math.sin(Math.PI * u)
+            const env = 0.20 + 0.91 * Math.pow(Math.max(0, sinU), 0.82)
             const twist = 0.23 + 1.05 * curvature
                 * Math.cos(u * Math.PI * (2.65 + (Math.abs(seed) % 3) * 0.39)
-                    + seed * 0.37 + time * (0.19 + root.energyLevel * 0.04) * choreography
+                    + seed * 0.37 + time * (0.19 + frame.energy * 0.04) * choreography
                     + phaseOffset * 0.38)
             const ripple = Math.sin(u * (10.6 + turbulence * 0.7)
                     + time * 0.52 * choreography + seed * 0.91) * 0.30
                 + Math.sin(u * 20 - time * 0.31 + seed) * 0.13
                 + Math.sin(u * 31 + time * 0.2) * 0.06
-            const harmonic = harmony * Math.sin(Math.PI * u)
+            const harmonic = harmony * sinU
                 * (0.55 * Math.sin(u * 12 - time * 0.40 + across * 2.4)
                     + 0.24 * Math.sin(u * 23 + time * 0.28 + across * 4))
-            const fold = aether * Math.pow(Math.sin(Math.PI * u), 2)
+            const fold = aether * Math.pow(sinU, 2)
                 * (0.34 * Math.sin(u * 7.5 - time * 0.32 + seed * 0.45)
                     + 0.25 * across * Math.cos(u * 11.5 + time * 0.24 + seed * 0.19))
             const bend = curvature * (ripple
@@ -1847,29 +1870,30 @@ Item {
                 * (0.78 + 0.22 * choreography)
             const offsetField = width * env * (across * twist + fold
                 + 0.24 * harmonic + bend)
-            const topology = String(root.setting("topology", "adaptive"))
+            const topology = frame.topology
             const topologyPhase = topology === "ring" ? u * Math.PI * 2
                 : topology === "star" ? u * Math.PI * 4 : 0
             const topologyBend = topology === "adaptive" ? 0
                 : Math.sin(topologyPhase + phaseOffset + time * 0.12)
-                    * Number(root.setting("topologyMorph", 100)) / 100 * height * 0.008
-            const signature = root.setting("signatures", true)
-                ? width * env * Math.sin(Math.PI * u) * 0.12
-                    * Math.sin(u * 23 + time * (0.78 + root.energyLevel * 0.16)
-                        + across * (1.8 + Number(root.setting("readingCalm", 85)) * 0.0001))
+                    * frame.morph / 100 * height * 0.008
+            const signature = frame.signatures
+                ? width * env * sinU * 0.12
+                    * Math.sin(u * 23 + time * (0.78 + frame.energy * 0.16)
+                        + across * (1.8 + frame.reading * 0.0001))
                 : 0
-            const depth = Number(root.setting("depth", 85)) / 100 * width
-                * Math.sin(Math.PI * u)
+            const depth = frame.depth * width
+                * sinU
                 * (across * Math.sin(u * 13.4 - time * 0.61 + seed * 0.57)
                     + 0.21 * Math.cos(u * 21 + time * 0.42 + seed))
             const perspective = 420 / Math.max(250, 420 - depth * 700)
-            const fluid = Number(root.setting("fluid", 70)) / 100
-                * Math.sin(Math.PI * u) * 0.008
+            const fluid = frame.fluid
+                * sinU * 0.008
                 * (Math.cos(u * 6 - time * 0.32) * 0.73
                     + Math.cos(u * 4 + time * 0.24) * 0.68)
             const pointY = centerY + offset
                 + amplitude * (offsetField * perspective + signature - depth * 0.1)
                 + height * fluid
+            if (!frame.force) return pointY + topologyBend
             const force = fieldForceAt(x, pointY)
             const pointerOffset = width * force.amp
                 * (0.1 * Math.sin(u * 16 + time * 1.1 + force.spin)
@@ -1998,6 +2022,7 @@ Item {
                 }
                 ctx.restore()
             }
+            const frame = flowFrame()
             const textClearStart = width * 0.48
             const topY = height * (0.16 + Math.sin(phase * 0.24) * 0.014)
             const amplitude = Math.min(height * 0.082, 70)
@@ -2016,19 +2041,14 @@ Item {
                 Math.round(upperBaseCount * root.pressureFiberBudget))
             for (let lane = 0; lane < upperCount && !anchoredHero; lane++) {
                 const spread = lane - (upperCount - 1) * 0.5
-                flowFiber(ctx, width * 0.46, width, topY, amplitude * 0.72,
+                flowFiber(ctx, frame, width * 0.46, width, topY, amplitude * 0.72,
                     spread * height * 0.008, spread * 0.12, palette,
                     Math.max(0.68, width * 0.00068), root.fieldIntensity * 0.42)
             }
             if (root.opticsBudget > 0.32 && !anchoredHero) {
                 const bandCount = Math.min(upperCount - 1, 8)
-                for (let band = 0; band < bandCount; band++) {
-                    const lowerLane = band - (upperCount - 1) * 0.5
-                    const upperLane = lowerLane + 1
-                    liquidSilkBand(ctx, width * 0.46, width, topY, amplitude * 0.72,
-                        lowerLane * height * 0.008, upperLane * height * 0.008,
-                        lowerLane * 0.12, upperLane * 0.12, palette)
-                }
+                liquidSilkBands(ctx, frame, width * 0.46, width, topY, amplitude * 0.72,
+                    -(upperCount - 1) * 0.5, bandCount, palette)
             }
 
             const photonCount = !anchoredHero && root.setting("transfers", true)
@@ -2040,7 +2060,7 @@ Item {
                 const x = width * progress
                 const lane = index % upperCount
                 const spread = lane - (upperCount - 1) * 0.5
-                const y = flowY(x, width * 0.46, width, topY, amplitude * 0.72,
+                const y = flowY(frame, x, width * 0.46, width, topY, amplitude * 0.72,
                     spread * height * 0.008, spread * 0.12)
                 const colour = progress > 0.76 ? root.tertiaryEnergyColor : root.secondaryEnergyColor
                 photon(ctx, x, y, Math.max(2.2, Math.min(width, height) * 0.0048),
@@ -2052,7 +2072,7 @@ Item {
             if (root.detailLevel > 0.56 && !root.sceneRect("forgeChatPane")) {
                 for (let lane = 0; lane < 4; lane++) {
                     const spread = lane - 1.5
-                    flowFiber(ctx, width * 0.12, width * 0.94, midY,
+                    flowFiber(ctx, frame, width * 0.12, width * 0.94, midY,
                         Math.min(height * 0.054, 44), spread * height * 0.006,
                         1.2 + spread * 0.12, palette,
                         Math.max(0.56, width * 0.00056),
@@ -2114,7 +2134,7 @@ Item {
                 Math.round(lowerBaseCount * root.pressureFiberBudget))
             for (let lane = 0; lane < lowerCount; lane++) {
                 const spread = lane - (lowerCount - 1) * 0.5
-                flowFiber(ctx, 0, width, lowerY, Math.min(height * 0.042, 38),
+                flowFiber(ctx, frame, 0, width, lowerY, Math.min(height * 0.042, 38),
                     spread * height * 0.008, 2.3 + spread * 0.12, palette,
                     Math.max(0.68, width * 0.00068),
                     root.fieldIntensity * root.fiberBudget * 0.36)

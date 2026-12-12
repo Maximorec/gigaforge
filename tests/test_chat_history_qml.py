@@ -106,6 +106,30 @@ def _type(app, window, text):
     app.processEvents()
 
 
+def test_narrow_navigation_hit_targets_and_actions(app, history):
+    from PySide6.QtCore import QObject, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    view, panel, _, _ = history
+    requested = []
+    panel.navigateRequested.connect(requested.append)
+    panel.newChatRequested.connect(lambda: requested.append("new"))
+    # Delegates are visual children of the rail groups, not QObject children.
+    destinations = [panel.findChild(QObject, "newChatButton")]
+    for name in ("sidebarPrimaryNavigation", "sidebarProjectNavigation"):
+        row = panel.findChild(QObject, name)
+        destinations.extend(child for child in row.childItems()
+                            if child.objectName().startswith("sidebarDestination_"))
+    for item in destinations:
+        start = item.mapToScene(QPointF())
+        assert 0 <= start.x() and start.x() + item.width() <= view.width()
+        assert item.height() >= 32 and item.width() >= 100
+        point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, point)
+        app.processEvents()
+    assert requested == ["new", "forge", "explore", "orchestrate", "files", "agents"]
+
+
 def test_keyboard_search_uses_project_titles_and_stable_ids(app, history):
     from PySide6.QtCore import QObject, QPointF, Qt
     from PySide6.QtTest import QTest

@@ -41,15 +41,15 @@ QtObject {
     readonly property color graphite: light ? "#435C67" : jubileeTheme ? "#B7CCD6" : graphiteTheme ? "#C1D0DF" : "#C7E4D6"
     readonly property color mist: light ? "#596F77" : jubileeTheme ? "#92ADBC" : graphiteTheme ? "#91A4B8" : "#91B5A2"
 
-    readonly property color rail: light ? "#DDEBF5F7" : jubileeTheme ? "#D9091A27" : graphiteTheme ? "#E10E1520" : "#E6081F18"
-    readonly property color rail2: light ? "#E6F2F8FA" : jubileeTheme ? "#E6091A27" : graphiteTheme ? "#F20E1520" : "#F00B2B22"
+    readonly property color rail: light ? "#EDF4F4FC" : jubileeTheme ? "#F0131633" : graphiteTheme ? "#F21C1928" : "#F0232A20"
+    readonly property color rail2: light ? "#EEE8F4F7" : jubileeTheme ? "#F0082B38" : graphiteTheme ? "#F1283040" : "#F111352D"
     readonly property color railInk: light ? "#31566A" : ink
     readonly property color railInk2: light ? "#546F7E" : ink3
-    readonly property color railLine: light ? "#78B5CFD8" : jubileeTheme ? "#4028556A" : graphiteTheme ? "#40253344" : "#2186EFC3"
+    readonly property color railLine: light ? "#9CAAC3D0" : jubileeTheme ? "#4654B8CB" : graphiteTheme ? "#4D819FCB" : "#4380E8BE"
     readonly property color railHover: light ? "#55C9E7EF" : jubileeTheme ? "#2033F2D2" : graphiteTheme ? "#204D9FFF" : "#1C86EFC3"
-    readonly property color railActive: light ? "#A6CDECF1" : jubileeTheme ? "#2933F2D2" : graphiteTheme ? "#2928E8C5" : "#2634D399"
+    readonly property color railActive: light ? "#A6C8E7F5" : jubileeTheme ? "#3533F2D2" : graphiteTheme ? "#399EBBFF" : "#3F56DEAB"
     readonly property color navActive: railActive
-    readonly property color navGlow: light ? "#267F87" : jubileeTheme ? "#33F2D2" : graphiteTheme ? "#28E8C5" : "#6EE7B7"
+    readonly property color navGlow: light ? "#267F87" : jubileeTheme ? "#33F2D2" : graphiteTheme ? "#A9C3FF" : "#84FFD5"
     readonly property color navRule: railLine
 
     // ── accents: fill vs text ────────────────────────────────────────────────
@@ -109,13 +109,26 @@ QtObject {
     readonly property color consoleInk: light ? "#D7E6EC" : jubileeTheme ? "#E8F4FA" : graphiteTheme ? "#EAF1F8" : "#E4F2EC"
     readonly property color consoleDim: light ? "#94ADB7" : jubileeTheme ? "#92ADBC" : graphiteTheme ? "#91A4B8" : "#91B5A2"
 
-    readonly property color topbarTop: light ? "#F0FFFFFF" : jubileeTheme ? "#D9091A27" : graphiteTheme ? "#D90E1520" : "#CC0B2B22"
-    readonly property color topbarBottom: light ? "#DDEAF2F4" : jubileeTheme ? "#C6091A27" : graphiteTheme ? "#C60E1520" : "#C207211A"
-    readonly property color glassHighlight: light ? "#EDFFFFFF" : jubileeTheme ? "#20E8F4FA" : graphiteTheme ? "#20EAF1F8" : "#18DCFFF0"
+    readonly property color topbarTop: light ? "#FBF7FEFF" : jubileeTheme ? "#F2103643" : graphiteTheme ? "#F52E3749" : "#F020453B"
+    readonly property color topbarBottom: light ? "#F5EFEFFF" : jubileeTheme ? "#F41E1B3F" : graphiteTheme ? "#F5262036" : "#F32C3120"
+    readonly property color glassHighlight: light ? "#F8FFFFFF" : jubileeTheme ? "#294FECD7" : graphiteTheme ? "#29BFD6FF" : "#2DAFFCDC"
     // Stronger surfaces stand in for backdrop blur on Qt Quick platforms where
     // native background blur is unavailable, keeping floating tools legible.
-    readonly property color glassTop: light ? "#F3FFFFFF" : jubileeTheme ? "#B80D1C2A" : graphiteTheme ? "#98151E2B" : "#A00B2B22"
-    readonly property color glassBottom: light ? "#E8F4F9FA" : jubileeTheme ? "#B8081623" : graphiteTheme ? "#A00E1520" : "#9A0A241C"
+    readonly property color glassTop: light ? "#F4FFFFFF" : jubileeTheme ? "#D1133447" : graphiteTheme ? "#D8283246" : "#D714382F"
+    readonly property color glassBottom: light ? "#EAE8F1FB" : jubileeTheme ? "#D6111B34" : graphiteTheme ? "#E1191A2C" : "#DE0F261E"
+
+    // The central text stack stays opaque. No backdrop peak or animated beam
+    // can wash out chat or composer labels. Only the framing glass catches it.
+    readonly property color readingTop: light ? "#E9F7FA" : jubileeTheme ? "#0D2B3D" : graphiteTheme ? "#222838" : "#0D3029"
+    readonly property color readingMiddle: light ? "#FBFDFF" : jubileeTheme ? "#071525" : graphiteTheme ? "#0E1420" : "#061C18"
+    readonly property color readingBottom: light ? "#F0F0FC" : jubileeTheme ? "#171930" : graphiteTheme ? "#1D1A2D" : "#19291F"
+    readonly property color composerStart: light ? "#E7F5F7" : jubileeTheme ? "#0D3040" : graphiteTheme ? "#202A3A" : "#0B312C"
+    readonly property color composerMiddle: light ? "#F6FAFF" : jubileeTheme ? "#112238" : graphiteTheme ? "#171F2E" : "#0C241B"
+    readonly property color composerEnd: light ? "#F2EFFF" : jubileeTheme ? "#241F42" : graphiteTheme ? "#261E36" : "#2A2A1D"
+    readonly property color rimStart: light ? "#4DC3CD" : jubileeTheme ? "#76FFF0" : graphiteTheme ? "#9FD6FF" : "#84FFD5"
+    readonly property color rimEnd: light ? "#7784DF" : jubileeTheme ? "#9E9BFF" : graphiteTheme ? "#CFABFF" : "#FFCB6D"
+    readonly property color newChatStart: light ? "#0F6E76" : jubileeTheme ? "#5FF3D1" : graphiteTheme ? "#BDDCFF" : "#6BE4B4"
+    readonly property color newChatEnd: light ? "#304F97" : jubileeTheme ? "#74B6F9" : graphiteTheme ? "#B9AAFA" : "#E6CF80"
 
     readonly property color kineticSendStart: light ? "#2853A8" : "#75E7FF"
     readonly property color kineticSendMiddle: light ? "#414BA9" : "#849BFF"

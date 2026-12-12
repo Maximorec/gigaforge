@@ -190,10 +190,10 @@ Item {
     }
     GlassCard {
         anchors.fill: parent
-        // A translucent token over animated light trails makes masks and
-        // moving lines show through the text. Composite onto the base first.
-        surface: bridge.mode === "chat" ? Qt.tint(themeTokens.field, themeTokens.surface)
-            : themeTokens.jubileeTheme ? "#48091A27" : "transparent"
+        objectName: "conversationPlate"
+        materialRole: bridge.mode === "chat" ? "reading" : "neutral"
+        glass: readingPlate
+        surface: !readingPlate && themeTokens.jubileeTheme ? "#48091A27" : "transparent"
         inset: bridge.mode === "chat" ? 14 : 6
         ColumnLayout {
             anchors.fill: parent
@@ -301,7 +301,7 @@ Item {
                     objectName: "chatGraphToggle"
                     readonly property bool expanded: root.chatGraphOpen
                     Layout.preferredHeight: 34
-                    Layout.preferredWidth: graphLabel.implicitWidth + 52
+                    Layout.preferredWidth: graphLabel.implicitWidth + 57
                     Accessible.name: expanded ? root.host.tr("Скрыть граф агентов", "Hide agent graph")
                         : root.host.tr("Показать граф агентов", "Show agent graph")
                     Accessible.description: "Ctrl+Shift+G"
@@ -322,12 +322,12 @@ Item {
                     contentItem: Item {
                         Row {
                             anchors.centerIn: parent
-                            spacing: 6
+                            spacing: 4
                             SmartIcon {
-                                width: 22
+                                width: 32
                                 height: width
                                 kind: root.graphOnly ? "chat" : "subagents"
-                                accent: graphToggle.expanded ? themeTokens.primaryInk : themeTokens.ink2
+                                accent: graphToggle.expanded ? themeTokens.primaryInk : themeTokens.lilacInk
                                 ring: "transparent"
                             }
                             Text {

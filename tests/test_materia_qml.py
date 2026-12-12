@@ -26,6 +26,7 @@ import "{QML_DIR.as_uri()}" as Components
 Window {{
     width: 640; height: 480; visible: false
     property bool materialDesign: true
+    property bool safeGraphics: false
     property bool aureaComposition: true
     property bool smartComposition: true
     property bool sculptedAnatomy: true
@@ -49,4 +50,32 @@ Window {{
     _APP.processEvents()
     assert reading.property('materia') is False
     assert nav.property('materia') is False
+    # Different roles need different colour stops. These surfaces shield
+    # actual text, irrespective of how bright the moving layer behind it is.
+    from gigaforge.desktop.qml_tokens import THEMES, tokens
+
+    for role, stops in (
+        ("reading", ("readingTop", "readingMiddle", "readingBottom")),
+        ("settings", ("readingTop", "readingMiddle", "readingBottom")),
+        ("composer", ("composerStart", "composerMiddle", "composerEnd")),
+    ):
+        reading.setProperty("materialRole", role)
+        for theme in THEMES:
+            bridge.insert("appearanceTheme", theme)
+            bridge.insert("isLightTheme", theme == "pearl")
+            _APP.processEvents()
+            palette = tokens(theme).colours
+            for prop, stop in zip(("topTone", "midTone", "baseTone"), stops):
+                colour = reading.property(prop)
+                assert colour.alpha() == 255 and colour.name() == palette[stop].lower()
+                assert terminal.property(prop).name() == "#030b14"
+
+    # Explicit surfaces and recovery mode must not gain even a decorative
+    # reflection. Safe mode retains the same legible plate, not a blank face.
+    assert reading.property("faceted") and reading.property("polish") > 0
+    assert not terminal.property("faceted")
+    window.setProperty("safeGraphics", True)
+    _APP.processEvents()
+    assert reading.property("polish") == reading.property("depth") == 0
+    assert reading.property("midTone").name() == palette["composerMiddle"].lower()
     window.deleteLater();_APP.processEvents()

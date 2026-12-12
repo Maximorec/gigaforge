@@ -79,6 +79,8 @@ ApplicationWindow {
         "Drafts are cleared when you close the window or change project or server.")
     readonly property string jubileeDesignRevision: "Unified / 3 · Stable workspace"
     readonly property bool safeGraphics: jubileeVisualSettings.safeGraphics === true
+    readonly property bool shellMotion: !safeGraphics && bridge.motionEnabled
+        && jubileeVisualSettings.motion !== false
     readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
         && jubileeVisualSettings.sculptedAnatomy === true
     readonly property bool semanticColorEnabled: bridge.appearanceTheme === "jubilee"
@@ -1556,6 +1558,8 @@ ApplicationWindow {
         energyLevel: window.organismEnergy
         energyColor: window.organismAccent
         secondaryEnergyColor: window.organismSecondary
+        prismStart: themeTokens.rimStart
+        prismEnd: themeTokens.rimEnd
         railWidth: chatHistoryPanel.width
         motionEnabled: bridge.motionEnabled
         visualSettings: window.jubileeVisualSettings
@@ -1588,23 +1592,26 @@ ApplicationWindow {
             Rectangle {
                 anchors.fill: parent
                 gradient: Gradient {
-                    GradientStop { position: 0.0; color: themeTokens.topbarTop }
-                    GradientStop { position: 1.0; color: themeTokens.topbarBottom }
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: themeTokens.topbarTop }
+                    GradientStop { position: 0.45; color: themeTokens.readingMiddle }
+                    GradientStop { position: 1; color: themeTokens.topbarBottom }
                 }
-            }
-            Rectangle {
-                anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                width: chatHistoryPanel.width
-                color: themeTokens.rail
             }
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: themeTokens.line
+                opacity: 0.55
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: themeTokens.line }
+                    GradientStop { position: 0.16; color: themeTokens.rimStart }
+                    GradientStop { position: 0.48; color: themeTokens.line }
+                    GradientStop { position: 0.86; color: themeTokens.rimEnd }
+                    GradientStop { position: 1; color: themeTokens.line }
+                }
             }
 
             RowLayout {
@@ -1626,6 +1633,15 @@ ApplicationWindow {
                         smooth: true
                     }
                 }
+                Text {
+                    text: "GigaForge"
+                    color: themeTokens.ink
+                    font.family: themeTokens.display
+                    font.pixelSize: Math.min(18, Math.round(16 * window.textScale))
+                    font.bold: true
+                    font.letterSpacing: -0.5
+                    Layout.rightMargin: window.width >= 1200 ? 14 : 2
+                }
                 Repeater {
                     id: topNavigationItems
                     model: [
@@ -1644,20 +1660,38 @@ ApplicationWindow {
                         Accessible.name: (window.lang === "en" ? modelData.labelEn : modelData.label)
                             + " · " + modelData.shortcut
                         Accessible.selected: navActive
+                        scale: window.shellMotion && down ? 0.91 : 1
+                        Behavior on scale {
+                            enabled: window.shellMotion
+                            NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                        }
                         onHoveredChanged: window.setNavigationHover(
                             topNavigationButton, Accessible.name, hovered)
                         onClicked: window.navigateTo(modelData.key, false)
                         background: Rectangle {
                             radius: themeTokens.radiusControl
-                            color: navActive ? themeTokens.navActive
-                                : parent.hovered ? themeTokens.surface2 : "transparent"
-                            border.width: parent.visualFocus ? 2 : 1
-                            border.color: parent.visualFocus ? themeTokens.primaryInk
+                            color: navActive || topNavigationButton.down ? themeTokens.navActive
+                                : topNavigationButton.hovered ? themeTokens.railHover : "transparent"
+                            border.width: topNavigationButton.visualFocus ? 2 : 1
+                            border.color: topNavigationButton.visualFocus ? themeTokens.primaryInk
                                 : navActive ? themeTokens.lineStrong : "transparent"
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 2
+                                height: 2
+                                radius: 1
+                                width: topNavigationButton.navActive ? 20 : topNavigationButton.hovered ? 9 : 0
+                                color: themeTokens.navGlow
+                                Behavior on width {
+                                    enabled: window.shellMotion
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
                         contentItem: Text {
                             text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? modelData.glyph : modelData.fallback
-                            color: navActive ? themeTokens.navGlow : themeTokens.railInk2
+                            color: navActive ? themeTokens.primaryInk : themeTokens.ink2
                             font.family: bridge.iconFontFamily
                             font.pixelSize: Math.round(21 * window.textScale)
                             horizontalAlignment: Text.AlignHCenter
@@ -1708,6 +1742,7 @@ ApplicationWindow {
                     }
                 }
                 Text {
+                    visible: window.width >= 1150
                     text: window.projectCrumb
                     textFormat: Text.PlainText
                     color: themeTokens.ink
@@ -1738,7 +1773,9 @@ ApplicationWindow {
                     contentItem: RowLayout {
                         spacing: 6
                         SmartIcon {
-                            Layout.leftMargin: 8
+                            Layout.leftMargin: 6
+                            Layout.preferredWidth: 29
+                            Layout.preferredHeight: 29
                             kind: "search"
                             accent: themeTokens.primaryInk
                             ring: "transparent"
@@ -1777,7 +1814,7 @@ ApplicationWindow {
                 Button {
                     id: modelSelectorButton
                     objectName: "modelSelectorButton"
-                    Layout.preferredHeight: 28
+                    Layout.preferredHeight: 32
                     Layout.preferredWidth: Math.min(178, Math.max(108, modelNameLabel.implicitWidth + 46))
                     Accessible.name: window.tr("Выбрать рабочую модель", "Choose the working model")
                     Accessible.description: bridge.providerLabel + " · " + bridge.modelName
@@ -1811,7 +1848,7 @@ ApplicationWindow {
                     }
                 }
                 Rectangle {
-                    Layout.preferredHeight: 26
+                    Layout.preferredHeight: 32
                     Layout.preferredWidth: 88
                     radius: themeTokens.radiusControl
                     color: themeTokens.surface3
@@ -1832,8 +1869,10 @@ ApplicationWindow {
                                 Accessible.name: modelData.code === "ru" ? "Русский интерфейс" : "English interface"
                                 onClicked: bridge.setLanguage(modelData.code)
                                 background: Rectangle {
-                                    radius: 4
-                                    color: bridge.language === modelData.code ? themeTokens.surface : "transparent"
+                                    radius: 7
+                                    color: bridge.language === modelData.code ? themeTokens.railActive
+                                        : parent.hovered ? themeTokens.railHover : "transparent"
+                                    border.color: parent.visualFocus ? themeTokens.primaryInk : "transparent"
                                 }
                                 contentItem: Text {
                                     text: parent.text
@@ -1866,30 +1905,21 @@ ApplicationWindow {
                                 ? window.tr("Тема живой зелени", "Verdant theme")
                                 : window.tr("Тема Jubilee", "Jubilee theme")
                     onClicked: window.cycleAppearanceTheme()
-                    Layout.preferredWidth: 28
-                    Layout.preferredHeight: 26
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
                     background: Rectangle { radius: themeTokens.radiusPill; color: themeTokens.surface; border.color: themeTokens.line }
                     contentItem: Item {
                         Rectangle {
                             anchors.centerIn: parent
-                            width: 15
-                            height: 15
-                            radius: 8
+                            width: 19
+                            height: width
+                            radius: width / 2
                             border.color: themeTokens.lineStrong
                             border.width: 1
                             gradient: Gradient {
-                                GradientStop {
-                                    position: 0
-                                    color: bridge.appearanceTheme === "pearl" ? "#D5F5E8"
-                                        : bridge.appearanceTheme === "graphite" ? "#28333A"
-                                        : bridge.appearanceTheme === "verdant" ? "#0B2B22" : "#030B14"
-                                }
-                                GradientStop {
-                                    position: 1
-                                    color: bridge.appearanceTheme === "pearl" ? "#83CEC0"
-                                        : bridge.appearanceTheme === "graphite" ? "#2DD4BF"
-                                        : bridge.appearanceTheme === "verdant" ? "#34D399" : "#33F2D2"
-                                }
+                                GradientStop { position: 0; color: themeTokens.rimStart }
+                                GradientStop { position: 0.5; color: themeTokens.composerStart }
+                                GradientStop { position: 1; color: themeTokens.rimEnd }
                             }
                         }
                     }
@@ -1901,8 +1931,8 @@ ApplicationWindow {
                     ToolTip.text: window.tr("Сочетания клавиш · Ctrl+/", "Keyboard shortcuts · Ctrl+/")
                     text: "?"
                     onClicked: keyboardHelpPopup.open()
-                    Layout.preferredWidth: 26
-                    Layout.preferredHeight: 26
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
                     background: Rectangle {
                         radius: themeTokens.radiusControl
                         color: "transparent"
@@ -1911,7 +1941,7 @@ ApplicationWindow {
                     }
                     contentItem: Text {
                         text: parent.text
-                        color: parent.activeFocus ? themeTokens.ember : themeTokens.graphite
+                        color: parent.activeFocus ? themeTokens.primaryInk : themeTokens.graphite
                         font.family: themeTokens.mono
                         font.pixelSize: Math.round(11 * window.textScale)
                         horizontalAlignment: Text.AlignHCenter
@@ -1926,7 +1956,7 @@ ApplicationWindow {
                     text: ">_"
                     onClicked: window.toggleTerminalWindow()
                     Layout.preferredWidth: 36
-                    Layout.preferredHeight: 26
+                    Layout.preferredHeight: 32
                     background: Rectangle {
                         radius: themeTokens.radiusControl
                         color: window.terminalWindowOpen ? themeTokens.primaryTint : themeTokens.surface
@@ -1936,9 +1966,9 @@ ApplicationWindow {
                         Text {
                             anchors.centerIn: parent
                             text: parent.parent.text
-                            color: bridge.terminalBusy ? themeTokens.amber : themeTokens.aqua
+                            color: bridge.terminalBusy ? themeTokens.amberInk : themeTokens.aquaInk
                             font.family: themeTokens.mono
-                            font.pixelSize: Math.round(10 * window.textScale)
+                            font.pixelSize: Math.round(12 * window.textScale)
                             font.bold: true
                         }
                         Rectangle {
@@ -1973,7 +2003,7 @@ ApplicationWindow {
                     text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? "\uE8BD" : "◉"
                     onClicked: window.toggleChatWindow()
                     Layout.preferredWidth: 30
-                    Layout.preferredHeight: 26
+                    Layout.preferredHeight: 32
                     background: Rectangle {
                         radius: themeTokens.radiusControl
                         color: window.chatWindowOpen ? themeTokens.primaryTint : themeTokens.surface
@@ -2011,7 +2041,7 @@ ApplicationWindow {
                             : "‹")
                     onClicked: window.setContextVisible(!window.showContext)
                     Layout.preferredWidth: !window.showContext && window.width >= 1320 ? 100 : 28
-                    Layout.preferredHeight: 28
+                    Layout.preferredHeight: 32
                     background: Rectangle {
                         radius: themeTokens.radiusControl
                         color: parent.hovered ? themeTokens.surface2 : "transparent"
@@ -2067,6 +2097,7 @@ ApplicationWindow {
                 textScale: Math.min(window.textScale, 1.15) * window.densityScale
                 densityScale: window.densityScale
                 activePage: window.activePage
+                motionEnabled: window.shellMotion
                 collapsed: !window.chatHistoryVisible
                 pendingDraft: window.hasDraft
                 drafts: chatDrafts
@@ -2138,8 +2169,7 @@ ApplicationWindow {
                         textScale: window.textScale
                         densityScale: window.densityScale
                         light: bridge.isLightTheme
-                        motionEnabled: !window.safeGraphics && bridge.motionEnabled
-                            && window.jubileeVisualSettings.motion !== false
+                        motionEnabled: window.shellMotion
                         onActionRequested: {
                             if (window.needsProvider) window.openProviders()
                             else taskComposer.inputField.forceActiveFocus(Qt.ShortcutFocusReason)
@@ -2157,6 +2187,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             spacing: 0 * window.densityScale
                             Text {
+                                visible: window.activePage !== "settings"
                                 text: window.pageEyebrow
                                 color: themeTokens.ink3
                                 font.family: themeTokens.mono
@@ -2166,10 +2197,10 @@ ApplicationWindow {
                             }
                             Text {
                                 text: window.pageTitle
-                                textFormat: Text.RichText
+                                textFormat: Text.PlainText
                                 color: themeTokens.ink
                                 font.family: themeTokens.display
-                                font.pixelSize: Math.round((window.activePage === "forge" ? 21 : 32)
+                                font.pixelSize: Math.round((window.activePage === "settings" ? 26 : 32)
                                     * window.textScale)
                                 font.bold: true
                                 font.letterSpacing: -0.8
@@ -2180,6 +2211,7 @@ ApplicationWindow {
                                 Layout.topMargin: 5 * window.densityScale
                             }
                             Text {
+                                visible: window.activePage !== "settings"
                                 text: window.pageSubtitle
                                 color: themeTokens.ink2
                                 font.pixelSize: Math.round(12.5 * window.textScale)
@@ -2199,7 +2231,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.leftMargin: 24 * window.densityScale
                     Layout.rightMargin: 24 * window.densityScale
-                    visible: window.activePage !== "forge"
+                    visible: window.activePage !== "forge" && window.activePage !== "settings"
                     Layout.preferredHeight: visible ? implicitHeight : 0
                     Layout.topMargin: window.activePage === "overview" && window.height < 860
                         ? 4 * window.densityScale : 8 * window.densityScale
@@ -2207,6 +2239,9 @@ ApplicationWindow {
                     Rectangle { width: 5; height: 5; radius: 3; color: bridge.running ? themeTokens.aqua : themeTokens.mint }
                     Text {
                         text: window.tr("проект ", "project ") + bridge.projectName
+                        textFormat: Text.PlainText
+                        Layout.maximumWidth: Math.max(100, pageHeading.width * 0.36)
+                        elide: Text.ElideMiddle
                         color: themeTokens.ink3
                         font.family: themeTokens.mono
                         font.pixelSize: Math.round(9.5 * window.textScale)
@@ -2235,7 +2270,7 @@ ApplicationWindow {
                 }
 
                 Rectangle {
-                    visible: window.activePage !== "forge"
+                    visible: window.activePage !== "forge" && window.activePage !== "settings"
                     Layout.fillWidth: true
                     Layout.leftMargin: 24 * window.densityScale
                     Layout.rightMargin: 24 * window.densityScale
@@ -2267,15 +2302,26 @@ ApplicationWindow {
                     Layout.leftMargin: 20 * window.densityScale
                     Layout.rightMargin: 20 * window.densityScale
                     currentIndex: Math.max(0, ["overview", "forge", "agents", "monitoring", "settings", "files", "explore", "orchestrate"].indexOf(window.activePage))
-                    opacity: 1
-                    Behavior on opacity {
-                        NumberAnimation { duration: bridge.motionEnabled ? 170 : 0; easing.type: Easing.OutCubic }
+                    // Animate once on navigation, never the geometry of the
+                    // text viewport. Disabling motion restores full opacity now.
+                    NumberAnimation {
+                        id: pageReveal
+                        target: pageStack
+                        property: "opacity"
+                        from: 0.82
+                        to: 1
+                        duration: 180
+                        easing.type: Easing.OutCubic
                     }
-                    onCurrentIndexChanged: {
-                        if (!bridge.motionEnabled)
-                            return
-                        opacity = 0.86
-                        Qt.callLater(function() { pageStack.opacity = 1 })
+                    onCurrentIndexChanged: if (window.shellMotion) pageReveal.restart()
+                    Connections {
+                        target: window
+                        function onShellMotionChanged() {
+                            if (!window.shellMotion) {
+                                pageReveal.stop()
+                                pageStack.opacity = 1
+                            }
+                        }
                     }
 
                     OverviewPage {
@@ -2387,7 +2433,7 @@ ApplicationWindow {
                 color: bridge.running ? themeTokens.aqua : bridge.connected ? themeTokens.verified : themeTokens.warn
                 scale: 1
                 SequentialAnimation on scale {
-                    running: bridge.running && bridge.motionEnabled
+                    running: bridge.running && window.shellMotion
                     loops: Animation.Infinite
                     onStopped: runtimeStatusDot.scale = 1
                     NumberAnimation { to: 1.35; duration: 760; easing.type: Easing.InOutSine }

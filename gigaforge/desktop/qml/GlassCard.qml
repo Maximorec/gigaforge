@@ -12,7 +12,7 @@ Rectangle {
     property bool glass: false
     property string compositionRole: "neutral"
     property string materialRole: compositionRole
-    property color glassTint: themeTokens.light ? "#B8DFF0E5" : "#CC0B251B"
+    property color glassTint: themeTokens.glassBottom
     property color surface: "transparent"
     property color accent: "transparent"
 
@@ -23,120 +23,99 @@ Rectangle {
     readonly property var material: materia ? Materia.surface(materialRole, activeFocus ? 1 : 0) : null
     function tone(c) { return Qt.rgba(c[0], c[1], c[2], c[3]) }
 
-    readonly property bool jubileeGlass: !materia && themeTokens.jubileeTheme && root.glass && !root.dark && root.surface.a === 0
-    readonly property color face: root.surface.a > 0
-                                  ? root.surface
-                                  : (root.dark ? themeTokens.rail : themeTokens.surface)
+    // A solid three-stop plate protects reading and editing from moving light
+    // behind it. Other panels retain real translucency. Explicit caller colours
+    // win even on glass panels (e.g. terminals and embedded file previews).
+    readonly property bool readingPlate: materialRole === "reading" || materialRole === "settings"
+    readonly property bool writingPlate: materialRole === "composer"
+    readonly property color topTone: surface.a > 0 ? surface
+        : readingPlate ? themeTokens.readingTop : writingPlate ? themeTokens.composerStart
+        : dark ? themeTokens.rail2 : material ? tone(material.top)
+        : glass ? themeTokens.glassTop : themeTokens.surface2
+    readonly property color midTone: surface.a > 0 ? surface
+        : writingPlate ? themeTokens.composerMiddle
+        : readingPlate || dark ? themeTokens.readingMiddle
+        : material ? tone(material.middle) : themeTokens.surface2
+    readonly property color baseTone: surface.a > 0 ? surface
+        : readingPlate ? themeTokens.readingBottom : writingPlate ? themeTokens.composerEnd
+        : dark ? themeTokens.rail : material ? tone(material.bottom)
+        : glass ? glassTint : themeTokens.glassBottom
 
     radius: root.dark ? 0 : themeTokens.radius
-    color: root.face
+    color: baseTone
     gradient: Gradient {
-        GradientStop {
-            position: 0.0
-            color: root.material ? root.tone(root.material.top) : root.surface.a > 0 ? root.surface
-                  : root.dark ? themeTokens.rail2 : root.jubileeGlass ? "#851B3C50" : root.glass ? themeTokens.glassTop : themeTokens.surface2
-        }
-        GradientStop {
-            position: 0.30
-            color: root.material ? root.tone(root.material.middle) : root.jubileeGlass ? "#C10A2032" : root.surface.a > 0 ? root.surface
-                : root.dark ? Qt.rgba(themeTokens.rail2.r * 0.7 + themeTokens.rail.r * 0.3, themeTokens.rail2.g * 0.7 + themeTokens.rail.g * 0.3, themeTokens.rail2.b * 0.7 + themeTokens.rail.b * 0.3, themeTokens.rail2.a * 0.7 + themeTokens.rail.a * 0.3)
-                : root.glass ? Qt.rgba(themeTokens.glassTop.r * 0.7 + root.glassTint.r * 0.3, themeTokens.glassTop.g * 0.7 + root.glassTint.g * 0.3, themeTokens.glassTop.b * 0.7 + root.glassTint.b * 0.3, themeTokens.glassTop.a * 0.7 + root.glassTint.a * 0.3)
-                : Qt.rgba(themeTokens.surface2.r * 0.7 + themeTokens.glassBottom.r * 0.3, themeTokens.surface2.g * 0.7 + themeTokens.glassBottom.g * 0.3, themeTokens.surface2.b * 0.7 + themeTokens.glassBottom.b * 0.3, themeTokens.surface2.a * 0.7 + themeTokens.glassBottom.a * 0.3)
-        }
-        GradientStop {
-            position: 1.0
-            color: root.material ? root.tone(root.material.bottom) : root.surface.a > 0 ? root.surface
-                  : root.dark ? themeTokens.rail : root.jubileeGlass ? "#E5051424" : root.glass ? root.glassTint : themeTokens.glassBottom
-        }
+        orientation: root.writingPlate ? Gradient.Horizontal : Gradient.Vertical
+        GradientStop { position: 0; color: root.topTone }
+        GradientStop { position: 0.48; color: root.midTone }
+        GradientStop { position: 1; color: root.baseTone }
     }
-    border.color: root.material ? root.tone(root.material.edge) : root.dark ? "#00000000" : root.glass ? themeTokens.lineStrong : themeTokens.line
+    border.color: root.material ? root.tone(root.material.edge)
+        : root.glass ? themeTokens.lineStrong : themeTokens.line
     border.width: root.flat || root.dark ? 0 : 1
 
+    // Native, non-interactive reflections below the controls. No blur pass,
+    // layer capture, per-frame callbacks, or extra surface in safe graphics.
+    readonly property bool faceted: (glass || dark || materia) && !flat && !surface.a
+        && width > 64 && height > 32 && (!Window.window || Window.window.safeGraphics !== true)
+    readonly property var optics: faceted && Window.window ? Window.window.jubileeVisualSettings : null
+    readonly property real polish: !faceted ? 0 : Math.min(1, (optics?.reflection ?? 85) / 115)
+    readonly property real depth: !faceted ? 0 : Math.min(1, (optics?.glassDepth ?? 90) / 130)
+
     Rectangle {
-        visible: root.glass && !root.dark && !root.materia
+        visible: root.depth > 0 && !root.dark
         anchors.fill: parent
-        anchors.margins: 1
-        radius: Math.max(0, root.radius - 1)
+        anchors.margins: 2
+        radius: Math.max(0, root.radius - 2)
         color: "transparent"
+        opacity: root.depth
         border.color: themeTokens.glassHighlight
-        border.width: 1
     }
-
     Rectangle {
-        visible: root.glass && !root.dark && !root.materia
-        anchors.left: parent.left
-        anchors.right: parent.right
+        visible: root.polish > 0 && !root.dark
         anchors.top: parent.top
-        anchors.margins: 1
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 1
+        width: Math.max(0, parent.width - 2 * root.radius)
         height: 1
-        color: themeTokens.glassHighlight
-        radius: 1
-    }
-
-    // Structural reflection for the dense Materia surface. It stays beneath
-    // controls and text, and does not allocate an offscreen render target.
-    Rectangle {
-        visible: root.materia && !root.dark && !root.flat && root.width > 48
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.leftMargin: root.radius
-        anchors.rightMargin: root.radius
-        anchors.topMargin: 2
-        height: 1
-        color: root.material ? root.tone(root.material.highlight) : "transparent"
-    }
-
-    // Cheap native glass bevel, below content: no framebuffer or blur per card.
-    Rectangle {
-        visible: root.jubileeGlass
-        anchors.fill: parent
-        anchors.margins: 3
-        radius: Math.max(0, root.radius - 3)
-        color: "transparent"
-        border.color: "#355FD4F1"
-        border.width: 1
-    }
-    Rectangle {
-        visible: root.jubileeGlass
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: root.radius
-        anchors.rightMargin: root.radius
-        anchors.topMargin: 2
-        height: 1
+        opacity: root.polish
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: "#0039F6D6" }
-            GradientStop { position: 0.23; color: "#CE8AFCEB" }
-            GradientStop { position: 0.65; color: "#527CC7FF" }
-            GradientStop { position: 1; color: "#00B38BFF" }
-        }
-    }
-    // Local optical bevels. No layer.enabled, offscreen blur or capture per panel.
-    Rectangle {
-        visible: root.jubileeGlass && root.width > 64 && root.height > 32
-        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-        anchors.leftMargin: root.radius; anchors.rightMargin: root.radius; anchors.bottomMargin: 2
-        height: 2
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: "#001E8EA8" }
-            GradientStop { position: 0.35; color: "#153DBCC8" }
-            GradientStop { position: 0.78; color: "#8A9A89EB" }
-            GradientStop { position: 1; color: "#00B38BFF" }
+            GradientStop { position: 0; color: "transparent" }
+            GradientStop { position: 0.16; color: themeTokens.rimStart }
+            GradientStop { position: 0.26; color: themeTokens.light ? themeTokens.rimStart : "#DBFFFF" }
+            GradientStop { position: 0.56; color: "transparent" }
+            GradientStop { position: 0.86; color: themeTokens.rimEnd }
+            GradientStop { position: 1; color: "transparent" }
         }
     }
     Rectangle {
-        visible: root.jubileeGlass && root.height > 64 && root.width > 32
-        anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.left: parent.left
-        anchors.topMargin: root.radius; anchors.bottomMargin: root.radius; anchors.leftMargin: 2
+        visible: root.depth > 0 && !root.dark
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 1
+        width: Math.max(0, parent.width - 2 * root.radius)
+        height: 1
+        opacity: root.depth * 0.65
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: "transparent" }
+            GradientStop { position: 0.72; color: themeTokens.rimEnd }
+            GradientStop { position: 1; color: "transparent" }
+        }
+    }
+    Rectangle {
+        visible: root.polish > 0
+        x: root.dark ? parent.width - 1 : 1
+        anchors.verticalCenter: parent.verticalCenter
+        height: Math.max(0, parent.height - 2 * root.radius)
         width: 1
+        opacity: root.polish * 0.62
         gradient: Gradient {
-            GradientStop { position: 0; color: "#675DF4D9" }
-            GradientStop { position: 0.45; color: "#1427BCE8" }
-            GradientStop { position: 1; color: "#004AA4E2" }
+            GradientStop { position: 0; color: "transparent" }
+            GradientStop { position: 0.18; color: themeTokens.rimStart }
+            GradientStop { position: 0.68; color: "transparent" }
+            GradientStop { position: 0.9; color: themeTokens.rimEnd }
+            GradientStop { position: 1; color: "transparent" }
         }
     }
     Rectangle {

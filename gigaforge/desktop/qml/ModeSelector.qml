@@ -11,8 +11,21 @@ Item {
     property real densityScale: 1
     property string objectNamePrefix: "modeSelector_"
     readonly property bool canChangeMode: enabled && !bridge.running
-    readonly property bool showLabels: width >= 132 * Math.max(densityScale, textScale)
-    readonly property bool showIcons: !showLabels || width >= 152 * Math.max(densityScale, textScale)
+    property bool motionEnabled: false
+    readonly property int glyphSize: densityScale < 1 ? 22 : 24
+    readonly property int labelSize: Math.round(11.5 * textScale)
+    readonly property int expandedWidth: 3 * Math.ceil(glyphSize + 6 + longest.advanceWidth + 18) + 6
+    // Keep the visual identities intact at every width, including 350 px
+    // floating chats. Collapse the labels as a group rather than clipping.
+    readonly property bool showLabels: width >= expandedWidth
+
+    TextMetrics {
+        id: longest
+        text: root.language === "en" ? "Agent" : "Агент"
+        font.family: themeTokens.text
+        font.pixelSize: root.labelSize
+        font.weight: Font.DemiBold
+    }
     signal modeSelected(string value)
 
     Accessible.role: Accessible.Grouping
@@ -27,8 +40,8 @@ Item {
             destination.forceActiveFocus(Qt.TabFocusReason)
     }
 
-    implicitWidth: 156 * densityScale
-    implicitHeight: 34 * densityScale
+    implicitWidth: expandedWidth
+    implicitHeight: densityScale < 1 ? 36 : 40
 
     readonly property var modes: [
         {
@@ -36,11 +49,11 @@ Item {
             detailRu: "Диалог и ответы на вопросы", detailEn: "Conversation and answers"
         },
         {
-            key: "agent", ru: "Агент", en: "Agent", icon: "subagents",
+            key: "agent", ru: "Агент", en: "Agent", icon: "agent",
             detailRu: "Одна задача, с проверкой результата", detailEn: "One task with result verification"
         },
         {
-            key: "goal", ru: "Цель", en: "Goal", icon: "target",
+            key: "goal", ru: "Цель", en: "Goal", icon: "goal",
             detailRu: "Работа в несколько циклов с заданными лимитами", detailEn: "Multi-cycle work within configured limits"
         }
     ]
@@ -54,7 +67,7 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        spacing: 2 * root.densityScale
+        spacing: 3
 
         Repeater {
             id: modeButtons
@@ -67,17 +80,16 @@ Item {
                 objectName: root.objectNamePrefix + modelData.key
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
+                Layout.preferredWidth: 1
                 Layout.fillHeight: true
-                leftPadding: 3 * root.densityScale
-                rightPadding: 3 * root.densityScale
-                topPadding: 2
-                bottomPadding: 2
+                padding: 0
+                hoverEnabled: true
                 enabled: root.canChangeMode
                 readonly property bool selectedMode: root.mode === modelData.key
                 focusPolicy: selectedMode ? Qt.StrongFocus : Qt.ClickFocus
                 readonly property color modeAccent: modelData.key === "chat"
-                    ? themeTokens.aqua : modelData.key === "agent"
-                        ? themeTokens.cobalt : themeTokens.mint
+                    ? themeTokens.primaryInk : modelData.key === "agent"
+                        ? themeTokens.lilacInk : themeTokens.amberInk
                 readonly property string modeLabel: root.language === "en" ? modelData.en : modelData.ru
                 readonly property string modeDescription: root.language === "en" ? modelData.detailEn : modelData.detailRu
                 Accessible.role: Accessible.RadioButton
@@ -85,7 +97,7 @@ Item {
                 Accessible.description: modeDescription
                 Accessible.checkable: true
                 Accessible.checked: selectedMode
-                ToolTip.visible: hovered || activeFocus
+                ToolTip.visible: hovered || visualFocus
                 ToolTip.delay: activeFocus ? 800 : 450
                 ToolTip.text: modeLabel + " · " + modeDescription
                 onClicked: if (!selectedMode) root.modeSelected(modelData.key)
@@ -107,41 +119,34 @@ Item {
                     event.accepted = true
                 }
 
-                background: Rectangle {
-                    radius: themeTokens.radiusPill
-                    color: modeButton.selectedMode
-                        ? Qt.rgba(modeButton.modeAccent.r, modeButton.modeAccent.g,
-                            modeButton.modeAccent.b, 0.16)
-                        : parent.hovered ? themeTokens.surface2 : "transparent"
-                    border.color: modeButton.selectedMode
-                        ? modeButton.modeAccent
-                        : parent.activeFocus ? themeTokens.lineStrong : "transparent"
-                    border.width: modeButton.selectedMode || parent.activeFocus ? 1 : 0
+                background: ComposerFace {
+                    control: modeButton
+                    tokens: themeTokens
+                    accent: modeButton.modeAccent
+                    selected: modeButton.selectedMode
+                    motionEnabled: root.motionEnabled
                 }
-
-                contentItem: RowLayout {
-                    spacing: 2 * root.densityScale
-                    SmartIcon {
-                        visible: root.showIcons
-                        Layout.alignment: Qt.AlignCenter
-                        Layout.preferredWidth: 14 * root.densityScale
-                        Layout.preferredHeight: 14 * root.densityScale
-                        kind: modelData.icon
-                        accent: modeButton.selectedMode ? modeButton.modeAccent : themeTokens.ink3
-                        selected: modeButton.selectedMode
-                        ring: "transparent"
-                    }
-                    Text {
-                        visible: root.showLabels
-                        text: modeButton.modeLabel
-                        color: modeButton.selectedMode ? modeButton.modeAccent : themeTokens.ink2
-                        font.family: themeTokens.text
-                        font.pixelSize: Math.round(9.5 * root.textScale)
-                        font.bold: root.mode === modelData.key
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
+                contentItem: Item {
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 6
+                        ComposerGlyph {
+                            objectName: modeButton.objectName + "_glyph"
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: root.glyphSize
+                            height: width
+                            kind: modeButton.modelData.icon
+                            ink: modeButton.enabled ? modeButton.modeAccent : themeTokens.ink3
+                        }
+                        Text {
+                            visible: root.showLabels
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modeButton.modeLabel
+                            color: modeButton.selectedMode ? themeTokens.ink : themeTokens.ink2
+                            font.family: themeTokens.text
+                            font.pixelSize: root.labelSize
+                            font.weight: Font.DemiBold
+                        }
                     }
                 }
             }

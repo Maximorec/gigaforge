@@ -19,6 +19,10 @@ Flickable {
     contentHeight: Math.max(height, body.implicitHeight + 24)
     readonly property bool compact: width < 580 || height < 360
     readonly property bool locked: host.hasDraft || bridge.running
+    readonly property bool interactiveMotion: visible && host.shellMotion === true
+    readonly property var accents: [tokens.primaryInk, tokens.cobaltInk, tokens.lilacInk, tokens.amberInk]
+    property int highlighted: -1
+
 
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -39,17 +43,80 @@ Flickable {
             objectName: "chatWelcomeHero"
             Layout.fillWidth: true
             spacing: 10
-            Text {
+            // A four-facet signature echoes the four templates. It is
+            // static at rest; changes are finite native item transforms.
+            Item {
+                visible: root.host.chatSurface && !root.compact && body.width >= 580 && !root.host.safeGraphics
+                Layout.preferredWidth: 62
+                Layout.preferredHeight: 62
+                Layout.rightMargin: 5
+                Accessible.ignored: true
+                rotation: root.interactiveMotion && root.highlighted >= 0 ? (root.highlighted + 1) * 12 : 0
+                Behavior on rotation {
+                    enabled: root.interactiveMotion
+                    NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
+                }
+                Repeater {
+                    model: 4
+                    delegate: Rectangle {
+                        required property int index
+                        anchors.centerIn: parent
+                        width: 40
+                        height: 40
+                        radius: 11
+                        rotation: 20 + 15 * index
+                        scale: root.interactiveMotion && root.highlighted === index ? 1.15 : 1
+                        color: "transparent"
+                        border.width: 2
+                        border.color: root.accents[index]
+                        opacity: root.highlighted === index ? 1 : 0.72
+                        antialiasing: true
+                        Behavior on scale {
+                            enabled: root.interactiveMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+                    }
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 13
+                    height: width
+                    radius: 3
+                    rotation: 45
+                    color: root.highlighted < 0 ? root.tokens.primaryInk : root.accents[root.highlighted]
+                    antialiasing: true
+                }
+            }
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: root.host.chatSurface
-                    ? root.host.tr("С чего начнём?", "What would you like to work on?")
-                    : root.host.tr("Черновики по шаблону", "Start with a template")
-                color: root.tokens.ink
-                font.family: root.tokens.display
-                font.pixelSize: Math.round((root.host.chatSurface ? (root.compact ? 19 : 23)
-                    : (root.compact ? 15 : 18)) * root.host.textScale)
-                font.bold: true
-                wrapMode: Text.Wrap
+                Layout.minimumWidth: 0
+                spacing: root.compact ? 4 : 7
+                Text {
+                    Layout.fillWidth: true
+                    text: root.host.chatSurface
+                        ? root.host.tr("С чего начнём?", "What would you like to work on?")
+                        : root.host.tr("Черновики по шаблону", "Start with a template")
+                    color: root.tokens.ink
+                    font.family: root.tokens.display
+                    font.pixelSize: Math.round((root.host.chatSurface ? (root.compact ? 19 : 26)
+                        : (root.compact ? 15 : 18)) * root.host.textScale)
+                    font.bold: true
+                    font.letterSpacing: -0.5
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    objectName: "starterHint"
+                    Layout.fillWidth: true
+                    text: root.host.hasDraft
+                        ? root.host.tr("Очистите черновик, чтобы выбрать другой шаблон.",
+                                       "Clear your draft to choose another template.")
+                        : root.host.tr("Можно написать свой запрос. Шаблон вставится в черновик без отправки.",
+                                       "Write your own message or choose a template to fill the draft.")
+                    color: root.host.hasDraft ? root.tokens.primaryInk : root.tokens.ink2
+                    font.family: root.tokens.text
+                    font.pixelSize: Math.round(11 * root.host.textScale)
+                    wrapMode: Text.Wrap
+                }
             }
             Button {
                 id: project
@@ -77,19 +144,6 @@ Flickable {
                 }
             }
         }
-        Text {
-            objectName: "starterHint"
-            Layout.fillWidth: true
-            text: root.host.hasDraft
-                ? root.host.tr("Текст оставлен в поле ввода. Очистите его, чтобы выбрать другой шаблон.",
-                               "Your draft is still in the composer. Clear it to choose another template.")
-                : root.host.tr("Выберите шаблон или напишите свой запрос. Шаблон вставится в поле ввода.",
-                               "Start with a template or write your own message. Templates only fill the draft.")
-            color: root.host.hasDraft ? root.tokens.primaryInk : root.tokens.ink2
-            font.family: root.tokens.text
-            font.pixelSize: Math.round(11 * root.host.textScale)
-            wrapMode: Text.Wrap
-        }
         GridLayout {
             id: grid
             objectName: "forgeStarterGrid"
@@ -104,14 +158,20 @@ Flickable {
                     id: templateCard
                     required property int index
                     required property var modelData
-                    readonly property color accent: !enabled ? root.tokens.ink3
-                        : [root.tokens.primaryInk, root.tokens.cobaltInk,
-                           root.tokens.lilacInk, root.tokens.amberInk][index % 4]
+                    readonly property bool lit: enabled && (hovered || visualFocus)
+                    readonly property color accent: enabled ? root.accents[index % 4] : root.tokens.ink3
+                    function wash(amount) {
+                        return Qt.rgba(accent.r, accent.g, accent.b, amount)
+                    }
+                    onLitChanged: {
+                        if (lit) root.highlighted = index % 4
+                        else if (root.highlighted === index % 4) root.highlighted = -1
+                    }
                     objectName: "forgeStarterButton_" + index
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: 1
-                    Layout.preferredHeight: Math.max(root.compact ? 72 : 90, caption.implicitHeight + 20)
+                    Layout.preferredHeight: Math.max(root.compact ? 72 : 94, caption.implicitHeight + 20)
                     Layout.columnSpan: grid.columns === 2 && index === 2 && root.host.forgeStarters.length === 3 ? 2 : 1
                     enabled: !root.locked
                     padding: root.compact ? 10 : 14
@@ -120,17 +180,52 @@ Flickable {
                     onClicked: root.host.prepareSuggestedTask(modelData.prompt)
                     Keys.onReturnPressed: click()
                     onActiveFocusChanged: if (activeFocus) root.reveal(templateCard)
+                    scale: !root.interactiveMotion ? 1 : down ? 0.974 : lit ? 1.012 : 1
+                    Behavior on scale {
+                        enabled: root.interactiveMotion
+                        NumberAnimation { duration: 135; easing.type: Easing.OutCubic }
+                    }
                     background: Rectangle {
-                        radius: root.tokens.radiusControl
-                        color: templateCard.hovered && templateCard.enabled ? root.tokens.primaryTint : root.tokens.surface2
+                        radius: root.tokens.radiusInner
                         border.color: templateCard.visualFocus ? root.tokens.primaryInk
-                            : templateCard.hovered && templateCard.enabled ? root.tokens.lineStrong : root.tokens.line
+                            : templateCard.lit ? templateCard.accent : templateCard.wash(0.35)
                         border.width: templateCard.visualFocus ? 2 : 1
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop {
+                                position: 0
+                                color: Qt.tint(root.tokens.readingMiddle,
+                                    templateCard.wash(templateCard.down ? 0.26 : templateCard.lit ? 0.21 : 0.14))
+                            }
+                            GradientStop {
+                                position: 0.65
+                                color: Qt.tint(root.tokens.readingMiddle, templateCard.wash(0.05))
+                            }
+                            GradientStop { position: 1; color: root.tokens.readingMiddle }
+                        }
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            width: Math.max(0, parent.width - 2 * parent.radius)
+                            height: 1
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "transparent" }
+                                GradientStop { position: templateCard.lit ? 0.76 : 0.18
+                                    color: templateCard.accent
+                                    Behavior on position {
+                                        enabled: root.interactiveMotion
+                                        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+                                    }
+                                }
+                                GradientStop { position: 1; color: "transparent" }
+                            }
+                        }
                     }
                     contentItem: RowLayout {
                         spacing: root.compact ? 10 : 14
                         SmartIcon {
-                            Layout.preferredWidth: root.compact ? 30 : 36
+                            Layout.preferredWidth: root.compact ? 32 : 41
                             Layout.preferredHeight: Layout.preferredWidth
                             selected: templateCard.enabled
                             kind: ({inspect:"search", quality:"plan", create:"agent"})[templateCard.modelData.icon]
@@ -148,7 +243,7 @@ Flickable {
                                 text: templateCard.modelData.title
                                 color: templateCard.enabled ? root.tokens.ink : root.tokens.ink3
                                 font.family: root.tokens.text
-                                font.pixelSize: Math.round(13 * root.host.textScale)
+                                font.pixelSize: Math.round((root.compact ? 12 : 14) * root.host.textScale)
                                 font.bold: true
                                 wrapMode: Text.Wrap
                             }
@@ -157,15 +252,15 @@ Flickable {
                                 text: templateCard.modelData.detail
                                 color: root.tokens.ink2
                                 font.family: root.tokens.text
-                                font.pixelSize: Math.round(10.5 * root.host.textScale)
+                                font.pixelSize: Math.round(11 * root.host.textScale)
                                 wrapMode: Text.Wrap
                             }
                         }
                         Text {
                             visible: templateCard.enabled && templateCard.width >= 300
                             text: "↗"
-                            color: templateCard.hovered || templateCard.visualFocus ? templateCard.accent : root.tokens.ink3
-                            font.pixelSize: 16
+                            color: templateCard.accent
+                            font.pixelSize: 18
                             Accessible.ignored: true
                         }
                     }

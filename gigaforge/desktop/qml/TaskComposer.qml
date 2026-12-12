@@ -31,7 +31,7 @@ GlassCard {
     Layout.maximumWidth: chatSurface ? root.host.readingWidth : Infinity
     Layout.alignment: Qt.AlignHCenter
     Layout.preferredHeight: (root.compactDock
-        ? (bridge.mode === "chat" ? 112 : bridge.mode === "goal" ? 160 : 138)
+        ? (bridge.mode === "chat" ? 118 : bridge.mode === "goal" ? 170 : 148)
         : (bridge.mode === "chat" ? 136 : bridge.mode === "goal" ? 192 : 166))
         + (chatSurface ? Math.min(104, Math.max(0, Math.ceil(composer.contentHeight) - 36)) : 0)
         + (bridge.attachments.length ? (root.compactDock ? 22 : 32) : 0)
@@ -41,8 +41,7 @@ GlassCard {
     Layout.rightMargin: 16 * root.host.densityScale
     Layout.bottomMargin: 14 * root.host.densityScale
     inset: chatSurface ? 12 : root.compactDock ? 8 : 14
-    glass: !chatSurface
-    surface: chatSurface ? Qt.tint(themeTokens.field, themeTokens.surface2) : "transparent"
+    glass: true
     border.color: chatSurface && composer.activeFocus ? themeTokens.primaryInk : themeTokens.lineStrong
     ColumnLayout {
         anchors.fill: parent
@@ -78,12 +77,12 @@ GlassCard {
                 Layout.preferredWidth: (root.compactDock ? 50 : 54) * root.host.densityScale
                 Layout.preferredHeight: (root.compactDock ? 17 : 21) * root.host.densityScale
                 radius: themeTokens.radiusPill
-                color: themeTokens.mintTint
+                color: themeTokens.amberTint
                 border.color: themeTokens.lineStrong
                 Text {
                     anchors.centerIn: parent
                     text: "GOAL"
-                    color: themeTokens.primaryDeep
+                    color: themeTokens.amberInk
                     font.family: themeTokens.text
                     font.pixelSize: Math.round(8.5 * root.host.textScale)
                     font.bold: true
@@ -443,6 +442,7 @@ GlassCard {
                 wrapMode: TextEdit.Wrap
                 selectByMouse: true
                 color: themeTokens.ink
+                font.family: themeTokens.text
                 font.pixelSize: Math.round((root.compactDock ? 13 : 14) * root.host.textScale)
                 background: Rectangle {
                     radius: themeTokens.radiusControl
@@ -463,130 +463,14 @@ GlassCard {
             height: 1
             color: themeTokens.lineSoft
         }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 6 * root.host.densityScale
-            ModeSelector {
-                id: modeSelector
-                objectName: "taskModeSelector"
-                objectNamePrefix: "modeButton_"
-                Layout.preferredWidth: root.workspaceWidth < 550 ? 148 * root.host.densityScale
-                    : Math.round((root.chatSurface ? 196 : 157) * Math.max(root.host.densityScale, root.host.textScale * root.host.densityScale))
-                Layout.preferredHeight: (root.compactDock ? 28 : 34) * root.host.densityScale
-                mode: bridge.mode
-                language: root.host.lang
-                textScale: root.host.textScale * root.host.densityScale
-                densityScale: root.host.densityScale
-                enabled: !bridge.running
-                onModeSelected: function(value) { bridge.setMode(value) }
-            }
-            Button {
-                objectName: "attachFileButton"
-                visible: root.host.appliedWorkspaceIntent !== "writing"
-                    || bridge.attachments.length > 0
-                Layout.preferredWidth: 44 * root.host.densityScale
-                Layout.preferredHeight: (root.compactDock ? 32 : 40) * root.host.densityScale
-                enabled: !bridge.running
-                Accessible.name: root.host.tr("Прикрепить файл", "Attach a file")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onClicked: root.attachmentFileRequested()
-                background: Rectangle {
-                    radius: themeTokens.radiusControl
-                    color: parent.hovered ? themeTokens.surface2 : "transparent"
-                }
-                contentItem: SmartIcon {
-                    objectName: "attachFileIcon"
-                    anchors.centerIn: parent
-                    width: (root.compactDock ? 24 : 28) * root.host.densityScale
-                    height: (root.compactDock ? 24 : 28) * root.host.densityScale
-                    kind: "attach"
-                    accent: themeTokens.ink3
-                    ring: "transparent"
-                }
-            }
-            Button {
-                objectName: "subagentsButton"
-                Layout.preferredWidth: 44 * root.host.densityScale
-                Layout.preferredHeight: (root.compactDock ? 32 : 40) * root.host.densityScale
-                visible: bridge.mode !== "chat"
-                    && root.host.appliedWorkspaceIntent !== "writing"
-                enabled: !bridge.running
-                checkable: true
-                checked: bridge.useSubagents
-                Accessible.name: root.host.tr(
-                    "Использовать субагентов для этой задачи",
-                    "Use subagents for this task")
-                ToolTip.visible: hovered
-                ToolTip.text: Accessible.name
-                onToggled: bridge.setUseSubagents(checked)
-                background: Rectangle {
-                    radius: themeTokens.radiusControl
-                    color: parent.checked ? themeTokens.primaryTint
-                        : parent.hovered ? themeTokens.surface2 : "transparent"
-                    border.color: parent.checked ? themeTokens.lineStrong : "transparent"
-                }
-                contentItem: SmartIcon {
-                    objectName: "subagentsIcon"
-                    anchors.centerIn: parent
-                    width: (root.compactDock ? 24 : 28) * root.host.densityScale
-                    height: (root.compactDock ? 24 : 28) * root.host.densityScale
-                    kind: "subagents"
-                    accent: parent.checked ? themeTokens.primaryDeep : themeTokens.ink3
-                    selected: parent.checked
-                    ring: "transparent"
-                }
-            }
-            Button {
-                objectName: "goalHistoryButton"
-                visible: bridge.mode === "goal"
-                enabled: !bridge.running
-                text:root.host.tr("История", "History")
-                Accessible.name: root.host.tr(
-                    "Открыть сохранённые цели проекта",
-                    "Open saved goals for this project"
-                )
-                onClicked: {
-                    root.goalHistoryRequested()
-                }
-                background: Rectangle {
-                    radius: themeTokens.radius
-                    color: themeTokens.plate
-                    border.color: themeTokens.rule
-                }
-                contentItem: Text {
-                    font.family: themeTokens.text
-                    text: parent.text
-                    color: inkSoft
-                    font.pixelSize: Math.round(10.5 * root.host.textScale)
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    leftPadding: 10
-                    rightPadding: 10
-                }
-            }
-            Item { Layout.fillWidth: true }
-            Text {
-                objectName: "composerStatus"
-                visible: root.workspaceWidth >= 615 && (!root.chatSurface || root.host.showConnectionState)
-                font.family: themeTokens.text
-                text: !bridge.running && root.host.showConnectionState
-                    ? root.host.connectionLabel : root.host.displayStatusText
-                textFormat: Text.PlainText
-                color: inkSoft
-                font.pixelSize: Math.round((root.chatSurface ? 10.5 : 9.5) * root.host.textScale)
-                elide: Text.ElideRight
-                Layout.maximumWidth: 210
-            }
-            SubmitDraftButton {
-                id: submitAction
-                objectName: "composerSendButton"
-                host: root.host
-                tokens: themeTokens
-                field: composer
-                onClicked: root.host.sendPrompt()
-            }
+        ComposerActions {
+            id: submitAction
+            host: root.host
+            tokens: themeTokens
+            field: composer
+            onAttachmentRequested: root.attachmentFileRequested()
+            onHistoryRequested: root.goalHistoryRequested()
+            onSubmitRequested: root.host.sendPrompt()
         }
     }
 }

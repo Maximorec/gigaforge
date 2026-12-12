@@ -10,6 +10,8 @@ Item {
     property color railColor: "#DDEAF2F4"
     property color energyColor: "#28E8C5"
     property color secondaryEnergyColor: "#4D9FFF"
+    property color prismStart: energyColor
+    property color prismEnd: secondaryEnergyColor
     property real energyLevel: 0.12
     property real railWidth: 216
     property bool motionEnabled: true
@@ -105,5 +107,24 @@ Item {
         reading: root.reading
         organismState: root.organismState
         semanticActivity: root.semanticActivity
+    }
+
+    // Confine the new accent to the inset between the rail and the reading
+    // surface. Neither text masks nor the optional renderer need another pass.
+    Loader {
+        id: seam
+        objectName: "prismSeamLoader"
+        active: !livingField.conservativeGraphics && livingField.fieldIntensity > 0
+            && root.visible && root.railWidth > 0 && root.height > 120
+        x: root.railWidth + 3
+        y: 58
+        width: 16
+        height: Math.max(0, root.height - 98)
+        sourceComponent: PrismSeam {
+            startInk: root.prismStart
+            endInk: root.prismEnd
+            phase: livingField.effectiveMotionEnabled ? livingField.displayPhase : 0
+            intensity: livingField.fieldIntensity * (root.reading ? 0.55 : 1)
+        }
     }
 }
