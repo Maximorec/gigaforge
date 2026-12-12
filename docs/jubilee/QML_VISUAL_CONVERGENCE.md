@@ -36,3 +36,11 @@ or navigation.
    the actual running window, not a separate HTML shell.
 
 No provider credentials, runtime permissions or project data are migrated.
+
+## Phase 2 — native material continuity and profile contracts
+
+The Phase 1 CI run (49019495921) passed its Qt job and 855 + 372 Python tests, but stopped at the first legacy JavaScript profile assertion. Schema defaults are now separate from the HARMONIA factory profile: missing or malformed flags remain disabled, old profiles can turn off newer effects, and factory settings explicitly select the restored features. Reset preserves motion, theme and panel preferences. Existing persisted choices are not overwritten.
+
+Materia is selectable in Studio and assigned to actual graph, composer and context QML cards. Existing navigation, transcript and file roles remain intact. Dense materials retain explicit custom surfaces. A lightweight reflection is rendered beneath card content. No extra per-card framebuffer is allocated.
+
+The native focus rectangle now supplies finite width and height to the photonic adapter, with invalid rectangles rejected. The WebEngine overlay is transparent until its first usable report, avoiding double emission during startup. TEMPO is still not restored; full native visual parity requires desktop acceptance.

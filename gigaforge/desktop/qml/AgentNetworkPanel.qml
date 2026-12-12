@@ -110,6 +110,7 @@ Item {
 
     GlassCard {
         anchors.fill: parent
+        materialRole: "graph"
         inset: 13
         glass: true
         glassTint: tokens.aquaTint

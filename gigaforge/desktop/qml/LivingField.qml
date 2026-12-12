@@ -302,6 +302,8 @@ Item {
         return {
             centerX: (topLeft.x + bottomRight.x) * 0.5,
             centerY: (topLeft.y + bottomRight.y) * 0.5,
+            width: itemWidth,
+            height: itemHeight,
             radius: Math.max(66, Math.min(145, Math.max(itemWidth, itemHeight) * 0.72 + 36)),
             revision: revision
         }
@@ -1113,6 +1115,14 @@ Item {
         && GraphicsInfo.api !== GraphicsInfo.Unknown
     // Native multi-window RHI scenes can draw a valid QSB while Qt keeps the
     // status at Uncompiled. Fall back only for an explicit shader error.
+    function photonicFocusPayload(rect) {
+        if (!rect || ![rect.centerX, rect.centerY, rect.width, rect.height].every(Number.isFinite)
+                || rect.width <= 0 || rect.height <= 0)
+            return null
+        return {x: rect.centerX - rect.width / 2, y: rect.centerY - rect.height / 2,
+            w: rect.width, h: rect.height}
+    }
+
     function photonicSnapshot() {
         const rects = ({}), masks = [], colors = [], marks = [], activeAgents = []
         function convert(r) { return r ? {x:r.x,y:r.y,w:r.width,h:r.height} : null }
@@ -1164,7 +1174,7 @@ Item {
             semantic:{activity:semanticActivity.activity || "neutral",family:semanticActivity.family || "neutral",mode:semanticActivity.mode || "",parallel:!!semanticActivity.parallel}, activeAgents:activeAgents, semanticEnabled:setting("semanticChoreography",true), compositionEnabled:setting("aureaComposition",false),
             motion:effectiveMotionEnabled,active:active&&visible&&windowActive,
             pointer:{x:pointerX*width,y:pointerY*height,active:pointerStrength>0.02},
-            focus:focusRect?{x:focusRect.centerX-focusRect.width/2,y:focusRect.centerY-focusRect.height/2,w:focusRect.width,h:focusRect.height}:null,
+            focus:photonicFocusPayload(focusRect),
             clicks:photonicClicks}
     }
     readonly property bool useGpuField: !useReferenceField && hardwareRendering
@@ -1255,6 +1265,8 @@ Item {
         enabled: false
         active: root.referenceRequested && root.referenceAllowed && root.hardwareRendering
         visible: active && status !== Loader.Error && (!item || !item.failed)
+        // Keep the native field visible during startup without blending two renderers.
+        opacity: root.useReferenceField ? 1 : 0
         source: active ? "ReferencePhotonic.qml" : ""
         onLoaded: { item.fieldHost = root; Qt.callLater(root.refreshSceneTargets) }
     }

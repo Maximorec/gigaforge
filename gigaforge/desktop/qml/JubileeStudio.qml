@@ -57,6 +57,7 @@ Item {
             aureaComposition: ["Композиция Aurea", "Aurea composition"],
             smartComposition: ["Адаптивное внимание", "Adaptive attention"],
             sculptedAnatomy: ["Пластика Anima", "Anima anatomy"],
+            materialDesign: ["Материалы Materia", "Materia surfaces"],
             spatialMorph: ["Морфинг Morphos", "Morphos continuity"],
             luxOptics: ["Оптика Lux", "Lux optics"],
             harmonia: ["Гармония света", "Light harmony"],
@@ -181,7 +182,7 @@ Item {
                 id: resetButton
                 Layout.preferredHeight: 30 * root.host.densityScale
                 text: root.host.tr("Сброс", "Reset")
-                onClicked: root.visualSettingsEdited(Object.assign({}, JubileeReference.defaults))
+                onClicked: root.visualSettingsEdited(JubileeReference.applyProfile(root.visualSettings, JubileeReference.factoryVisual()))
                 background: Rectangle {
                     radius: tokens.radiusControl
                     color: resetButton.hovered ? tokens.surface2 : "transparent"

@@ -23,11 +23,11 @@ var defaults = {
 // legacy data contracts hidden until their full shell wiring is restored.
 var restoredKeys = ["semanticChoreography", "aureaComposition", "smartComposition",
     "sculptedAnatomy", "spatialMorph", "luxOptics", "harmonia"]
-var legacyKeys = ["temporalDesign", "materialDesign"]
+var legacyKeys = ["temporalDesign"]
+restoredKeys.push("materialDesign")
 for (const key of restoredKeys.concat(legacyKeys)) defaults[key] = false
-// New profiles use the original reference physics and the coordinated design.
-// Explicit saved values, including disabled animation and renderer choice, survive.
-for (const key of restoredKeys) defaults[key] = true
+// Keep schema defaults conservative for malformed imports and older presets.
+// A separate factory profile is used only for fresh installations and Reset.
 
 var qualities = {
     eco: { fibers: 18, steps: 64, particles: 15, dpr: 1, fps: 20 },
@@ -75,14 +75,14 @@ var sections = [
       keys: ["intensity", "speed", "turbulence", "magnet", "motion", "stateReactive",
           "strata", "signatures", "interactive", "transfers", "contextPhysics",
           "magnetic", "choreography", "semanticChoreography", "aureaComposition",
-          "smartComposition", "sculptedAnatomy", "spatialMorph", "luxOptics", "harmonia", "readingCalm"] },
+          "smartComposition", "sculptedAnatomy", "materialDesign", "spatialMorph", "luxOptics", "harmonia", "readingCalm"] },
     { key: "workspace", ru: "Пресеты", en: "Presets", keys: [] },
     { key: "system", ru: "Диагностика", en: "System",
       keys: ["quality", "adaptive", "renderer", "frameBudget", "core3d", "neural"] }
 ]
 
 var studioPresets = [
-    { name: "Harmonia · Unified Atelier", values: { semanticChoreography:true, aureaComposition:true, smartComposition:true, sculptedAnatomy:true, spatialMorph:true, luxOptics:true, harmonia:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
+    { name: "Harmonia · Unified Atelier", values: { semanticChoreography:true, aureaComposition:true, smartComposition:true, sculptedAnatomy:true, materialDesign:true, spatialMorph:true, luxOptics:true, harmonia:true, renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"living", adaptive:"auto", intensity:94, flowWidth:134, curvature:108, fiberSilk:118, silkFolds:112, bloom:94, resonance:105, branching:112, readingCalm:125, quality:"balanced" } },
     { name: "Genesis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
     { name: "Genesis Prism", values: { spectrum: "kinetic", palette: "prism", profile: "immersive", adaptive: "auto", intensity: 108, flowWidth: 150, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 120, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
     { name: "Apotheosis Aurora", values: { spectrum: "symbiotic", palette: "aurora", profile: "immersive", adaptive: "auto", intensity: 105, flowWidth: 160, curvature: 105, flowDensity: 100, fiberSilk: 120, silkFolds: 115, resonance: 110, lightFocus: 115, bloom: 115, branching: 135, microstructure: 110, reflection: 115, tessellation: 100, quality: "balanced" } },
@@ -171,6 +171,10 @@ var legacyPresets = [
     { name: "Noesis · Semantic Aurora", values: { renderer:"auto", spectrum:"symbiotic", palette:"aurora", profile:"immersive", adaptive:"auto", intensity:105, flowWidth:145, curvature:108, fiberSilk:118, silkFolds:112, bloom:108, resonance:110, branching:120, readingCalm:105, quality:"balanced" } }
 ]
 var builtPresets = legacyPresets.concat(studioPresets)
+
+function factoryVisual() {
+    return sanitizeVisual(Object.assign({}, defaults, studioPresets[0].values))
+}
 
 // A portable profile is data, never QML/JavaScript. Drop unknown fields,
 // validate each known field and preserve explicitly chosen layout/motion.

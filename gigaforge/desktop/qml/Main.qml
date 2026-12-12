@@ -68,7 +68,7 @@ ApplicationWindow {
             demo: evidence.demo === true})
     }
     readonly property bool materialDesign: bridge.appearanceTheme === "jubilee"
-        && (jubileeVisualSettings.materialDesign === true || jubileeVisualSettings.profile === "focus")
+        && jubileeVisualSettings.materialDesign === true
     property string activeWorkspaceTab: activePage === "files" ? "code"
         : activePage === "orchestrate" ? "plan" : "dialog"
     property string observedWorkspaceMode: bridge.mode
@@ -1347,7 +1347,7 @@ ApplicationWindow {
     Settings {
         id: visualSettingsStore
         category: "Jubilee"
-        property var values: JubileeReference.defaults
+        property var values: JubileeReference.factoryVisual()
     }
 
     Timer {

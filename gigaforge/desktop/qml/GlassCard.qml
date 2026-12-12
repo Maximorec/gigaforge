@@ -73,6 +73,20 @@ Rectangle {
         radius: 1
     }
 
+    // Structural reflection for the dense Materia surface. It stays beneath
+    // controls and text, and does not allocate an offscreen render target.
+    Rectangle {
+        visible: root.materia && !root.dark && !root.flat && root.width > 48
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: root.radius
+        anchors.rightMargin: root.radius
+        anchors.topMargin: 2
+        height: 1
+        color: root.materia ? root.tone(root.material.highlight) : "transparent"
+    }
+
     // Cheap native glass bevel, below content: no framebuffer or blur per card.
     Rectangle {
         visible: root.jubileeGlass

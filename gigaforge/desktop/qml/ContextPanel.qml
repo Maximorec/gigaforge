@@ -173,6 +173,7 @@ Rectangle {
                     spacing: 12 * root.host.densityScale
 
                     GlassCard {
+                        materialRole: "context"
                         Layout.fillWidth: true
                         inset: 10 * root.host.densityScale
                         glass: true
@@ -294,6 +295,7 @@ Rectangle {
                     }
 
                     GlassCard {
+                        materialRole: "context"
                         Layout.fillWidth: true
                         visible: bridge.mode !== "chat"
                         inset: 10 * root.host.densityScale
@@ -355,6 +357,7 @@ Rectangle {
                     }
 
                     GlassCard {
+                        materialRole: "context"
                         objectName: "contextTaskArtifactsCard"
                         Layout.fillWidth: true
                         visible: bridge.mode !== "chat" && root.host.contextTaskArtifacts.length > 0
@@ -443,6 +446,7 @@ Rectangle {
                     }
 
                     GlassCard {
+                        materialRole: "context"
                         objectName: "contextActiveAgentsCard"
                         Layout.fillWidth: true
                         visible: bridge.mode !== "chat" && root.host.contextActiveAgents.length > 0
@@ -543,6 +547,7 @@ Rectangle {
                     }
 
                     GlassCard {
+                        materialRole: "context"
                         Layout.fillWidth: true
                         inset: 10 * root.host.densityScale
                         glass: true

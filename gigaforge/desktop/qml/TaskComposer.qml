@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 GlassCard {
     id: root
+    materialRole: "composer"
     property var host
     property real workspaceWidth: 0
     property alias inputField: composer

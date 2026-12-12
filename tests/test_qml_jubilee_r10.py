@@ -97,7 +97,9 @@ Window {{
             referenceRequested: field.referenceRequested,
             referenceActive: field.useReferenceField,
             photo: photo,
-            visiblePreset: Reference.studioPresets[0].name
+            visiblePreset: Reference.studioPresets[0].name,
+            focusPayload: field.photonicFocusPayload({{centerX: 70, centerY: 40, width: 100, height: 20}}),
+            invalidFocus: field.photonicFocusPayload({{centerX: 70, centerY: 40}})
         }})
     }}
 }}
@@ -167,3 +169,9 @@ def test_reference_snapshot_and_visible_harmonia_preset(tmp_path: Path) -> None:
     assert photo["luxOptics"] is True
     assert photo["harmonia"] is True
     assert photo["activeAgents"] == []
+
+
+def test_reference_focus_payload_is_finite(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+    assert report["focusPayload"] == {"x": 20, "y": 30, "w": 100, "h": 20}
+    assert report["invalidFocus"] is None
