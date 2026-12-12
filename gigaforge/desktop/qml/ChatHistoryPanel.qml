@@ -15,6 +15,8 @@ Item {
     property bool projectsExpanded: false
     property bool collapsed: false
     property bool pendingDraft: false
+    property var drafts: null
+    property string draftLifetime: ""
     readonly property bool searching: historySearch.activeFocus
     signal searchDismissed()
     property string renameSessionId: ""
@@ -40,8 +42,14 @@ Item {
         })
     }
     readonly property bool shortRail: height < 710
-    readonly property bool staged: pendingDraft || bridge.attachments.length > 0
+    readonly property bool pinned: bridge.attachments.length > 0
         || bridge.synapseDraftPending === true || bridge.floatingDraftPending === true
+    // Text alone can follow an ordinary chat. Never move files, task input
+    // or an active IME composition. Provider changes still use the full guard.
+    readonly property bool staged: pendingDraft || pinned
+    readonly property bool navigationBlocked: pinned || (!!drafts && !drafts.canSwitch)
+        || (pendingDraft && (!drafts || bridge.mode !== "chat"))
+    readonly property bool parkedNewChat: !!drafts && drafts.has("")
     // A refresh may reorder the list. Never open a different conversation just
     // because it moved into the same position while the user was searching.
     property string highlightedId: ""
@@ -85,7 +93,7 @@ Item {
     }
 
     function canOpen(row) {
-        return !!row && !bridge.running && (row.active || !staged)
+        return !!row && !bridge.running && !navigationBlocked
     }
 
     function openChat(row) {
@@ -208,8 +216,12 @@ Item {
                 objectName: "newChatButton"
                 Layout.fillWidth: true
                 Layout.preferredHeight: 36 * root.densityScale
-                enabled: !bridge.running && !root.staged
-                Accessible.name: root.tr("Новый чат", "New chat")
+                enabled: !bridge.running && !root.navigationBlocked
+                Accessible.name: root.parkedNewChat ? root.tr("К черновику", "Resume draft")
+                    : root.tr("Новый чат", "New chat")
+                Accessible.description: root.parkedNewChat ? root.draftLifetime : "Ctrl+N"
+                ToolTip.visible: root.parkedNewChat && (hovered || visualFocus)
+                ToolTip.text: root.draftLifetime
                 onClicked: root.newChatRequested()
                 background: Rectangle {
                     radius: 10
@@ -246,7 +258,7 @@ Item {
                         }
                     }
                     Text {
-                        text: root.tr("Новый чат", "New chat")
+                        text: newChatButton.Accessible.name
                         color: themeTokens.railInk
                         font.family: themeTokens.text
                         font.pixelSize: Math.round(11.5 * root.textScale)
@@ -509,6 +521,8 @@ Item {
                     padding: 5
                     enabled: !modelData.active && !bridge.running && !bridge.terminalBusy
                     Accessible.name: modelData.name + (modelData.active ? root.tr(" · открыт", " · active") : "")
+                    ToolTip.visible: (hovered || visualFocus) && (root.pendingDraft || (!!root.drafts && root.drafts.hasParked))
+                    ToolTip.text: root.draftLifetime
                     onClicked: {
                         bridge.openRecentProject(modelData.path, root.editorContents)
                         root.projectsExpanded = false
@@ -674,7 +688,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                visible: historySearch.activeFocus && (bridge.running || root.staged)
+                visible: historySearch.activeFocus && (bridge.running || root.navigationBlocked)
                 wrapMode: Text.Wrap
                 color: themeTokens.railInk
                 font.family: themeTokens.text
@@ -721,6 +735,7 @@ Item {
                     id: chatRowButton
                     required property var modelData
                     objectName: "chatHistory_" + modelData.id
+                    readonly property bool parked: !!root.drafts && root.drafts.has(modelData.id)
                     width: chatList.width
                     readonly property bool highlightedResult: historySearch.activeFocus
                         && root.highlightedChat !== null && root.highlightedChat.id === modelData.id
@@ -732,6 +747,10 @@ Item {
                     Accessible.name: modelData.title
                     Accessible.description: root.tr("Событий: ", "Events: ") + modelData.count
                         + root.tr(". F2: переименовать.", ". F2: rename.")
+                        + (parked ? " " + root.tr("Черновик. ", "Draft. ") + root.draftLifetime : "")
+                    ToolTip.visible: parked && (hovered || visualFocus) && !root.renameSessionId
+                    ToolTip.delay: 450
+                    ToolTip.text: root.draftLifetime
                     Accessible.selected: modelData.active
                     onClicked: root.openChat(modelData)
                     Keys.onPressed: function(event) {
@@ -821,11 +840,12 @@ Item {
                             Layout.minimumWidth: 0
                         }
                         Text {
-                            text: modelData.count
-                            color: themeTokens.railInk2
-                            font.family: themeTokens.mono
-                            font.pixelSize: Math.round(8.5 * root.textScale)
-                            visible: !chatRowButton.showRename && root.renameSessionId !== modelData.id
+                            objectName: "chatDraftBadge_" + modelData.id
+                            text: chatRowButton.parked ? root.tr("Черновик", "Draft") : modelData.count
+                            color: chatRowButton.parked ? themeTokens.amberInk : themeTokens.railInk2
+                            font.family: chatRowButton.parked ? themeTokens.text : themeTokens.mono
+                            font.pixelSize: Math.round((chatRowButton.parked ? 9.5 : 8.5) * root.textScale)
+                            visible: (!chatRowButton.showRename || chatRowButton.parked) && root.renameSessionId !== modelData.id
                         }
                         Button {
                             id: renameChatButton

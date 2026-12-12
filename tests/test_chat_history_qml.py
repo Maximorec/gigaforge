@@ -177,3 +177,83 @@ def test_enter_and_rename_respect_drafts_busy_state_and_open_failures(app, histo
     assert bridge.property("requests") == 1
     QTest.keyClick(view, Qt.Key_Escape)
     assert panel.property("chatFilter") == ""
+
+
+def test_real_history_switch_keeps_attachments_with_original_conversation(app, tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from gigaforge.desktop.context import AppContext
+    from gigaforge.desktop.qt_app import _make_bridge_types, _qt_bindings
+
+    repo = tmp_path / "here"
+    directory = repo / ".gigaforge" / "chat"
+    directory.mkdir(parents=True)
+    other_project = tmp_path / "other"
+    other_project.mkdir()
+    attachment = repo / "local-note.txt"
+    attachment.write_text("synthetic 00001", encoding="utf-8")
+    (directory / "first.jsonl").write_text('{"kind":"say","text":"first"}\n', encoding="utf-8")
+    with (directory / "second.jsonl").open("w", encoding="utf-8") as out:
+        for i in range(310):
+            out.write(json.dumps({"kind":"say","text":f"Счёт № {i:05}"}) + "\n")
+        out.write('{"kind":"say","data":false}\n[]\n{')
+    monkeypatch.setenv("GIGAFORGE_RUNTIME_PROFILE", "native")
+    ctx = AppContext.create(repo_root=str(repo), probe_models=False)
+    bridge = _make_bridge_types(_qt_bindings())(ctx, offline=True)
+    try:
+        bridge.openChatSession("first")
+        assert bridge.activeSessionId == "first"
+        tracker = object()
+        bridge._attachment_tracker = tracker
+        bridge.attachFile(str(attachment))
+        assert bridge.attachments
+        bridge.newChat()
+        bridge.openChatSession("second")
+        bridge.selectProjectFolder(str(other_project), "")
+        assert Path(bridge.projectPath) == repo
+        assert bridge.activeSessionId == "first" and bridge.attachments
+        assert bridge._attachment_tracker is tracker
+        bridge.removeAttachment(str(attachment))
+        assert not bridge.attachments
+
+        bridge.openChatSession("missing")
+        assert bridge.activeSessionId == "first" and bridge._attachment_tracker is tracker
+        bridge.openChatSession("second")
+        assert bridge.activeSessionId == "second" and bridge._attachment_tracker is None
+        assert len(bridge.events) == 250
+        assert [bridge.events[0]["text"], bridge.events[-1]["text"]] == [
+            "Счёт № 00060", "Счёт № 00309",
+        ]
+    finally:
+        bridge.shutdown()
+        ctx.close()
+        bridge.deleteLater()
+        app.processEvents()
+
+
+def test_rejected_new_chat_send_keeps_original_unnamed_slot(app, tmp_path, monkeypatch):
+    from gigaforge.desktop.context import AppContext
+    from gigaforge.desktop.qt_app import _make_bridge_types, _qt_bindings
+
+    monkeypatch.setenv("GIGAFORGE_RUNTIME_PROFILE", "native")
+    ctx = AppContext.create(repo_root=str(tmp_path), probe_models=False)
+    bridge = _make_bridge_types(_qt_bindings())(ctx, offline=True)
+
+    def rejected(mode):
+        assert mode == "chat"
+        bridge._session_id = "allocated-but-not-saved"
+        bridge._engines[mode] = object()
+        bridge._events = [{"kind": "say", "text": "not committed"}]
+        raise RuntimeError("synthetic setup error")
+
+    monkeypatch.setattr(bridge, "_engine", rejected)
+    try:
+        assert bridge.submitPrompt("unsent 00001") is False
+        assert bridge.activeSessionId == "" and not bridge.running
+        assert not bridge.events and not bridge.chatSessions and not bridge._engines
+    finally:
+        bridge.shutdown()
+        ctx.close()
+        bridge.deleteLater()
+        app.processEvents()

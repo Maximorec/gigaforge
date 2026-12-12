@@ -415,9 +415,11 @@ GlassCard {
             TextArea {
                 id: composer
                 objectName: "taskComposer"
+                persistentSelection: true
                 Accessible.name: root.chatSurface ? root.host.tr("Сообщение", "Message")
                     : root.host.tr("Описание задачи", "Task description")
                 onTextChanged: {
+                    if (root.host.restoringDraft) return
                     const cleaned = bridge.consumeGoalCommand(text)
                     if (cleaned !== text) {
                         text = cleaned

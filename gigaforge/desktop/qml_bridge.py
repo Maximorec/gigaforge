@@ -1345,8 +1345,14 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Slot(str, str)
         def selectProjectFolder(self, folder_url: str, current_content: str) -> None:
+            if self._closed or self._credential_busy:
+                return
             if self._running or self.terminalBusy:
                 self._status = "Завершите активную задачу и команду перед сменой проекта"
+                self.stateChanged.emit()
+                return
+            if self._attached_files:
+                self._status = "Уберите вложения перед сменой проекта"
                 self.stateChanged.emit()
                 return
             if self._open_path and str(current_content) != self._saved_editor_contents:
@@ -1365,6 +1371,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self._settings.sync()
                 self._engines.clear()
                 self._session_id = ""
+                self._attachment_tracker = None
                 self._events = []
                 self._last_event = {}
                 self._open_tabs = []
@@ -1441,8 +1448,14 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Slot(str)
         def openChatSession(self, session_id: str) -> None:
+            if self._closed or self._credential_busy:
+                return
             if self._running:
                 self._status = "Дождитесь завершения активного запуска перед сменой чата"
+                self.stateChanged.emit()
+                return
+            if self._attached_files:
+                self._status = "Уберите вложения перед сменой чата"
                 self.stateChanged.emit()
                 return
             selected = str(session_id or "").strip()
@@ -1457,15 +1470,18 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self.stateChanged.emit()
                 return
             try:
-                from gigaforge.ui.chat import ChatSession
+                from gigaforge.ui.chat import read_chat_events
 
-                session = ChatSession(session_id=selected, directory=directory)
-                self._events = [event.to_dict() for event in session.events][-250:]
+                rows = read_chat_events(path, limit=250)
+                self._events = [event.to_dict() for event in rows]
             except (OSError, UnicodeError, ValueError, TypeError) as exc:
                 self._status = f"Не удалось открыть историю чата: {exc}"
                 log.warning("chat history could not be opened from %s", path, exc_info=True)
                 self.stateChanged.emit()
                 return
+            if selected != self._session_id:
+                self._attachment_tracker = None
+                self._pending_goal_resume_id = ""
             self._session_id = selected
             self._mode = "chat"
             self._engines.clear()
@@ -2698,7 +2714,11 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
 
         @Slot()
         def newChat(self) -> None:
-            if self._running:
+            if self._closed or self._running or self._credential_busy:
+                return
+            if self._attached_files:
+                self._status = "Уберите вложения перед открытием нового чата"
+                self.stateChanged.emit()
                 return
             self._mode = "chat"
             self._status = "Новый разговор"
@@ -2734,7 +2754,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self._status = self._goal_runtime_status
                 self.stateChanged.emit()
                 return False
-            resume_goal_id = self._pending_goal_resume_id if self._mode == "goal" else ""
+            previous_session_id = self._session_id
+            previous_events = self._events
+            pending_resume = self._pending_goal_resume_id
+            resume_goal_id = pending_resume if self._mode == "goal" else ""
             self._pending_goal_resume_id = ""
             use_saved_goal_prompt = bool(resume_goal_id and self._last_goal_prompt_is_stored)
             goal_additional_context = ""
@@ -2833,6 +2856,15 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self.eventsChanged.emit()
                 self.stateChanged.emit()
             except Exception as exc:  # noqa: BLE001
+                # Engine preparation can allocate an in-memory session ID
+                # before the first prompt is accepted. Keep a rejected new
+                # prompt in its recoverable, unnamed conversation.
+                if not previous_session_id and self._session_id:
+                    self._session_id = previous_session_id
+                    self._engines.clear()
+                    self._events = previous_events
+                self._pending_goal_resume_id = pending_resume
+                self._running = False
                 # Composing previews advances the per-conversation digest.
                 # A rejected prompt must include the same file body on retry.
                 if attachments:
@@ -2907,7 +2939,7 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
             restore_history = getattr(backend, "restore_history", None)
             if mode == "chat" and callable(restore_history):
                 restore_history(getattr(engine.session, "events", []))
-            self._events = [event.to_dict() for event in getattr(engine.session, "events", [])][-250:]
+            self._events = [event.to_dict() for event in getattr(engine.session, "events", [])[-250:]]
             return engine
 
         def _sync_approval(self, engine: Any, mode: str) -> None:
@@ -2922,11 +2954,10 @@ def _make_bridge_types(qt: tuple[Any, Any, Any, Any, Any, Any]) -> type:
                 self._events = []
             else:
                 try:
-                    from gigaforge.ui.chat import ChatSession
+                    from gigaforge.ui.chat import read_chat_events
 
-                    directory = Path(self.projectPath) / ".gigaforge" / "chat"
-                    session = ChatSession(session_id=self._session_id, directory=directory)
-                    self._events = [event.to_dict() for event in session.events][-250:]
+                    path = Path(self.projectPath) / ".gigaforge" / "chat" / f"{self._session_id}.jsonl"
+                    self._events = [event.to_dict() for event in read_chat_events(path, limit=250)]
                 except Exception:  # noqa: BLE001
                     self._events = []
             self.eventsChanged.emit()

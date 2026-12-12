@@ -71,6 +71,12 @@ ApplicationWindow {
         : bridge.providerLabel + "  ·  " + bridge.modelName
     readonly property bool hasDraft: !!taskComposer && taskComposer.inputField.length > 0
         || !!chatFloatingWindow && chatFloatingWindow.inputField.length > 0
+    readonly property bool restoringDraft: chatDrafts.restoring
+    readonly property bool chatSwitchBlocked: chatHistoryPanel.navigationBlocked
+    readonly property bool hasParkedDrafts: chatDrafts.hasParked
+    readonly property string draftLifetime: tr(
+        "Черновики удалятся при закрытии окна, смене проекта или сервера.",
+        "Drafts are cleared when you close the window or change project or server.")
     readonly property string jubileeDesignRevision: "Unified / 3 · Stable workspace"
     readonly property bool safeGraphics: jubileeVisualSettings.safeGraphics === true
     readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
@@ -1339,6 +1345,16 @@ ApplicationWindow {
             terminalWindowZ = floatingWindowZCounter
     }
 
+    function openHistoryEntry(row) {
+        chatHistoryPanel.openChat(row)
+    }
+
+    function startChat() {
+        if (bridge.running || chatSwitchBlocked) return
+        bridge.newChat()
+        navigateTo("forge", true)
+    }
+
     function submitDraft(field) {
         if (bridge.running || bridge.credentialBusy) return false
         if (needsProvider) {
@@ -1353,9 +1369,8 @@ ApplicationWindow {
         if (!prompt && bridge.attachments.length)
             prompt = window.tr("Проанализируйте прикреплённые файлы.", "Analyze the attached files.")
         if (!prompt) return false
-        if (!bridge.submitPrompt(prompt)) return false
+        if (!chatDrafts.submit(field, prompt)) return false
         forgePage.revealConversation()
-        field.clear()
         return true
     }
 
@@ -1366,9 +1381,7 @@ ApplicationWindow {
     function runCommand(command) {
         commandPalette.close()
         if (command === "newChat") {
-            if (bridge.running || chatHistoryPanel.staged) return
-            bridge.newChat()
-            navigateTo("forge", true)
+            startChat()
         } else if (command === "focusTask") {
             navigateTo("forge", true)
         } else if (command === "providerSetup") {
@@ -1525,11 +1538,8 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+N"
-        enabled: !bridge.running && !chatHistoryPanel.staged && window.chatShortcutAllowed
-        onActivated: {
-            bridge.newChat()
-            window.navigateTo("forge")
-        }
+        enabled: !bridge.running && !window.chatSwitchBlocked && window.chatShortcutAllowed
+        onActivated: window.startChat()
     }
     Shortcut {
         sequence: "Ctrl+/"
@@ -1946,9 +1956,20 @@ ApplicationWindow {
                 }
                 Button {
                     objectName: "floatingChatButton"
-                    Accessible.name: window.tr("Открыть плавающий чат", "Open floating chat")
+                    readonly property bool parked: !window.chatWindowOpen && chatFloatingWindow.inputField.length > 0
+                    Accessible.name: parked ? window.tr("Открыть черновик в плавающем чате", "Open floating chat draft")
+                        : window.tr("Открыть плавающий чат", "Open floating chat")
                     ToolTip.visible: hovered
-                    ToolTip.text: window.tr("Чат и задачи · Ctrl+Shift+C", "Chat and tasks · Ctrl+Shift+C")
+                    ToolTip.text: Accessible.name + " · Ctrl+Shift+C"
+                    Rectangle {
+                        visible: parent.parked
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        width: 7
+                        height: width
+                        radius: width / 2
+                        color: themeTokens.amberInk
+                    }
                     text: bridge.iconFontFamily === "Segoe MDL2 Assets" ? "\uE8BD" : "◉"
                     onClicked: window.toggleChatWindow()
                     Layout.preferredWidth: 30
@@ -2048,6 +2069,8 @@ ApplicationWindow {
                 activePage: window.activePage
                 collapsed: !window.chatHistoryVisible
                 pendingDraft: window.hasDraft
+                drafts: chatDrafts
+                draftLifetime: window.draftLifetime
                 onSearchDismissed: window.finishHistorySearch(true)
                 onChatOpened: {
                     window.finishHistorySearch(false)
@@ -2056,10 +2079,7 @@ ApplicationWindow {
                 }
                 editorContents: filesPage.editorField.text
                 onChooseProjectRequested: projectFolderDialog.open()
-                onNewChatRequested: {
-                    bridge.newChat()
-                    window.navigateTo("forge")
-                }
+                onNewChatRequested: window.startChat()
                 onNavigateRequested: function(page) { window.navigateTo(page, false) }
                 onCollapseRequested: {
                     window.finishHistorySearch(false)
@@ -2429,12 +2449,23 @@ ApplicationWindow {
         onAttachmentFileRequested: attachmentFileDialog.open()
     }
 
+    ChatDrafts {
+        id: chatDrafts
+        source: bridge
+        primary: taskComposer.inputField
+        floating: chatFloatingWindow.inputField
+        onSwitched: {
+            workspaceIntentTimer.stop()
+            if (window.adaptiveWorkspaceIntent !== "general") window.restoreAdaptiveWorkspace()
+        }
+    }
+
     WorkspacePalette {
         id: commandPalette
         objectName: "commandPalette"
         host: window
         tokens: themeTokens
-        staged: chatHistoryPanel.staged
+        staged: window.chatSwitchBlocked
         dirty: !!bridge.openPath && filesPage.editorField.text !== bridge.savedEditorContents
 
         // Dispatch only typed index rows; a query is never a command or path.
@@ -3339,7 +3370,7 @@ ApplicationWindow {
     FolderDialog {
         id: projectFolderDialog
         objectName: "projectFolderDialog"
-        title: window.tr(
+        title: window.hasDraft || window.hasParkedDrafts ? window.draftLifetime : window.tr(
             "Откройте или создайте папку проекта",
             "Open or create a project folder"
         )

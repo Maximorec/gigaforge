@@ -166,9 +166,18 @@ def _launch():
         composer = item("taskComposer")
         assert bridge.activeSessionId == "report" and composer.hasActiveFocus()
         enter("Черновик")
+        attachment = repo / "2026" / "Счёт 00001.txt"
+        bridge.attachFile(str(attachment))
         search("@планы")
         blocked()
         assert bridge.activeSessionId == "report" and composer.hasActiveFocus()
+        bridge.removeAttachment(str(attachment))
+        search("@планы")
+        open_result()
+        assert bridge.activeSessionId == "plans" and not composer.property("text")
+        search("@отчет")
+        open_result()
+        assert bridge.activeSessionId == "report" and composer.property("text") == "Черновик"
 
         search("> settings")  # English term in the Russian UI.
         open_result()

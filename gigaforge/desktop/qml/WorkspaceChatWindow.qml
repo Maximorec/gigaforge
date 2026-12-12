@@ -561,16 +561,17 @@ FloatingWindow {
         TextArea {
             id: floatingChatComposer
             objectName: "floatingChatComposer"
+            persistentSelection: true
             Accessible.name: root.host.tr("Сообщение или задача", "Message or task")
             Layout.fillWidth: true
             Layout.preferredHeight: 72 * root.host.densityScale
             onTextChanged: {
+                if (root.host.restoringDraft) return
                 const cleaned = bridge.consumeGoalCommand(text)
                 if (cleaned !== text) {
                     text = cleaned
                     cursorPosition = text.length
                 }
-                // Both composers feed the same draft guard in Main.
             }
             placeholderText: bridge.mode === "chat"
                 ? root.host.tr("Сообщение… · /goal для цели", "Message… · /goal for Goal mode")

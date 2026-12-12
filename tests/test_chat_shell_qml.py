@@ -108,6 +108,12 @@ def _launch():
         window.setProperty("chatHistoryVisible", True)
         enter("Черновик")
         key(Qt.Key_N, Qt.ControlModifier)
+        assert item("conversationTitle").property("text") == "Новый чат"
+        assert not composer.property("text") and composer.hasActiveFocus()
+        key(Qt.Key_H, Qt.ControlModifier)
+        enter("отчет")
+        key(Qt.Key_Return)
+        assert composer.property("text") == "Черновик"
         assert item("conversationTitle").property("text") == "Отчёт за год"
         key(Qt.Key_F, Qt.ControlModifier)
         assert item("transcriptFindInput").hasActiveFocus()

@@ -540,6 +540,7 @@ Item {
                         text: root.staged
                             ? root.host.tr("Сохраните черновик отдельно и очистите поле чата и вложения перед сменой сервера.",
                                            "Save your draft elsewhere and clear the composer and attachments before changing servers.")
+                            : root.host.hasParkedDrafts ? root.host.draftLifetime
                             : root.host.tr("Смена сервера начнёт новый чат. История останется на этом компьютере.",
                                            "Switching servers starts a new chat. History stays on this computer.")
                         color: root.staged ? themeTokens.amberInk : themeTokens.primaryInk

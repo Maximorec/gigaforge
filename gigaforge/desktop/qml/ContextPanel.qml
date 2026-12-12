@@ -1279,9 +1279,9 @@ Rectangle {
                             required property var modelData
                             Layout.fillWidth: true
                             Layout.preferredHeight: 42
-                            enabled: !bridge.running
+                            enabled: !bridge.running && !root.host.chatSwitchBlocked
                             Accessible.name: modelData.title
-                            onClicked: bridge.openChatSession(modelData.id)
+                            onClicked: root.host.openHistoryEntry(modelData)
                             background: Rectangle {
                                 radius: themeTokens.radiusInner
                                 color: modelData.active ? themeTokens.mintTint

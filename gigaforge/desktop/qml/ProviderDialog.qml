@@ -336,9 +336,10 @@ Popup {
                 Item { Layout.fillHeight: true }
                 LabelText {
                     visible: root.changesServer
-                    text: root.tr("При смене сервера откроется новый чат. История останется на этом компьютере.",
+                    text: root.host.hasParkedDrafts ? root.host.draftLifetime
+                        : root.tr("При смене сервера откроется новый чат. История останется на этом компьютере.",
                                   "Switching servers starts a new chat. Previous conversations stay on this computer.")
-                    color: root.tokens.primaryInk
+                    color: root.host.hasParkedDrafts ? root.tokens.amberInk : root.tokens.primaryInk
                 }
                 LabelText {
                     id: feedback

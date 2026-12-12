@@ -40,6 +40,7 @@ import time
 import uuid
 import inspect
 from urllib.parse import unquote, urlsplit
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -172,6 +173,32 @@ def _conversation_turns(events: Sequence[ChatEvent]) -> Iterator[tuple[str, str]
 
 
 # ── transcript ─────────────────────────────────────────────────────────────
+def read_chat_events(path: Path, *, limit: int | None = None) -> list[ChatEvent]:
+    """Recover usable records in order, optionally retaining only the newest.
+
+    The desktop only renders a bounded suffix. Keep that suffix as raw rows
+    until scanning finishes, so an old chat need not allocate events (or
+    copy their data dictionaries) for rows the desktop will never render.
+    The actual session still loads its full usable history when needed.
+    """
+    if limit is not None and (type(limit) is not int or limit <= 0):
+        raise ValueError("chat event limit must be a positive integer")
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] | deque[dict[str, Any]] = [] if limit is None else deque(maxlen=limit)
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(row, dict) and (row.get("data") is None or isinstance(row["data"], dict)):
+                rows.append(row)
+    return [ChatEvent.from_dict(row) for row in rows]
+
+
 class ChatSession:
     """A transcript that survives the process (one JSONL file per session)."""
 
@@ -183,7 +210,7 @@ class ChatSession:
         self._persisted = self.path.is_file()
 
     def _load(self) -> list[ChatEvent]:
-        return [ChatEvent.from_dict(row) for row in read_jsonl(self.path)]
+        return read_chat_events(self.path)
 
     def reload(self) -> None:
         """Refresh from disk so mode-specific engines share one transcript."""
