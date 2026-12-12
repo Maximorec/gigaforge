@@ -202,3 +202,17 @@ def test_private_checkpoint_permissions(tmp_path):
     path.chmod(0o644)
     with pytest.raises(NativeExecutionError,match='private regular file'):
         CheckpointJournal(path)
+
+
+def test_inspection_handle_cannot_execute_or_reconcile(tmp_path):
+    path = tmp_path / "recovery.sqlite"
+    calls = []
+    with CheckpointJournal(path, retain_initial=True) as writer:
+        with pytest.raises(InterruptedError):
+            run(writer, calls, emit=interrupt)
+    before = inspect_journal(path)
+    with CheckpointJournal(path, retain_initial=True, read_only=True) as reader:
+        assert reader.read_initial("episode") == {"count": 0}
+        with pytest.raises(NativeExecutionError, match="read-only"):
+            run(reader, calls, resume=True, reconcile=lambda *_: pytest.fail("unexpected recovery"))
+    assert calls == [0] and inspect_journal(path) == before

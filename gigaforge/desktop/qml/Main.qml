@@ -1630,6 +1630,12 @@ ApplicationWindow {
         onActivated: window.openGenius("")
     }
     Shortcut {
+        sequence: "Ctrl+F"
+        enabled: forgePage.canFind && !window.navigationModal && !commandPalette.visible
+            && !chatHistoryPanel.renameSessionId && !window.terminalWindowOpen && !window.chatWindowOpen
+        onActivated: forgePage.openFind()
+    }
+    Shortcut {
         sequence: "Ctrl+H"
         enabled: !window.navigationModal && !commandPalette.visible && !chatHistoryPanel.renameSessionId
         onActivated: {
@@ -2917,6 +2923,7 @@ ApplicationWindow {
                     { key: "Ctrl+8", action: "Настройки", actionEn: "Settings" },
                     { key: "Ctrl+K", action: "Поиск и команды", actionEn: "Search and commands" },
                     { key: "Ctrl+H", action: "Поиск по названиям чатов", actionEn: "Search chat titles" },
+                    { key: "Ctrl+F", action: "В чате: поиск по загруженным сообщениям", actionEn: "In chat: find in loaded messages" },
                     { key: "↑ ↓ / Enter / F2 / Esc", action: "В истории: выбрать / открыть / переименовать / очистить поиск", actionEn: "History: select / open / rename / clear search" },
                     { key: "Ctrl+Shift+I", action: "INTELLECTUS · единое пространство", actionEn: "INTELLECTUS · unified workspace" },
                     { key: "Ctrl+Shift+U", action: "UNIVERSALIS · живой холст", actionEn: "UNIVERSALIS · living canvas" },

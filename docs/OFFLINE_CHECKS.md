@@ -34,7 +34,8 @@ python -I scripts/check_offline.py --suite qt
 
 A nonzero child exit, timeout, empty test run or skipped pytest case fails
 the command. Tests use synthetic inputs, local Git worktrees and SQLite.
-The native subset uses fakes for provider traffic, including the two
+The native subset exercises checkpoint recovery after deliberate subprocess
+exits and uses fakes for provider traffic, including the two
 `test_cli_live_commands` cases. It deliberately avoids the full runtime's
 LangGraph and Chromium startup checks in `tests/conftest.py`. These locks
 cover testing only. They are **not** a production install or a test of
@@ -61,3 +62,52 @@ done
 ```
 
 Review the lock diff and run both commands from a new environment.
+
+## Matched performance comparison
+
+Run this from a Linux checkout using the locked virtual environment above.
+Both commits must be trusted and present locally. The benchmark never fetches.
+
+```sh
+python -I scripts/benchmark_offline.py \
+  --baseline cf94b72666f4797e704d35ce01e44958940b915a > /tmp/gigaforge-pairs.json
+```
+
+The candidate defaults to `HEAD`; pass `--candidate FULL_SHA` to choose another
+commit. The runner exports only committed Python sources into separate temporary
+homes. Uncommitted application edits are **not** measured. It uses the same
+current workload and interpreter on both sides, checks both `ci/offline.lock`
+files against the current lock, then checks installed package versions.
+The offline guard above applies. Do not run this against unreviewed code.
+
+After one unscored warm-up per side, the default is ten pairs alternating
+baseline-first and candidate-first. Use an even `--pairs` count from 2 to 50.
+The JSON includes both SHAs, workload and lock hashes, environment, order
+and every measured pair. Each side of a pair runs:
+
+1. A fresh `python -m gigaforge.cli agents --json` process. Bytecode and OS
+   caches are warm. CLI wall time includes launch and output parsing.
+2. A fresh worker with a fixed 65-file corpus. Context retrieval must return
+   the actual invoice source and content digest, with complete scan coverage.
+3. The real read tool and observation cache at widths 1, 8 and 32. Each group
+   sees a cold cache, a warm cache, and a same-size edit with restored mtime.
+   The 123 replies must retain the exact Cyrillic text, IDs 00001 and 03301,
+   and current amount (40,00 then 42,00 EUR). The handler must run exactly
+   once, zero times and once per group. These are text files, not OCR tests.
+
+Wall and CPU values are nanoseconds. CPU is child user + system time for
+startup and process time including worker threads for the other stages.
+Worker peak RSS is a whole-process Linux high-water mark in KiB, not a
+per-operation allocation. p50 is the median; p95 is nearest rank (the maximum
+for ten pairs). Percentage changes are the median of individual paired
+changes, positive meaning more time or memory.
+
+Exit 0 means the behavioral checks and any requested CPU guard passed.
+Exit 2 indicates invalid or incomplete measurements, missing inputs or a
+failed contract. On a controlled machine, opt into a preselected CPU budget
+with e.g. `--max-cpu-regression-pct 10` and at least ten pairs of distinct
+revisions. Exit 1 reports a median increase above that budget for either
+startup or retrieval CPU. Timing gates are disabled by default; CI checks
+the behavior and comparison logic without imposing host-speed thresholds.
+Repeated local tasks do not establish significance, provider latency,
+model quality or a performance ranking.

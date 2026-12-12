@@ -834,3 +834,22 @@ def test_adaptive_react_routes_on_evidence_only(tmp_path, monkeypatch, mode, exp
     assert (router.levels[-1] is not None) is expected
     assert result.steps[-1]['adaptive']['recommend'] is (mode != 'off')
     assert result.steps[-1]['llm_usage']['model'] == ('GigaChat-2-Max' if expected else 'GigaChat-2-Pro')
+
+
+def test_goal_graph_default_checkpoint_cannot_follow_a_link(tmp_path: Path) -> None:
+    from gigaforge.core.langgraph_goal import run_goal_graph
+
+    root = tmp_path / "repo"
+    goal_dir = root / ".gigaforge" / "goals"
+    goal_dir.mkdir(parents=True)
+    other_db = tmp_path / "other.sqlite3"
+    try:
+        (goal_dir / "example.graph.sqlite3").symlink_to(other_db)
+    except OSError:
+        pytest.skip("symlink support unavailable")
+    pipeline = FakePipeline()
+    with pytest.raises(ValueError, match="default Goal checkpoint path must be canonical"):
+        run_goal_graph(pipeline, repo_root=root, goal="inspect", goal_id="example",
+                       verifier=FakeVerifier())
+    assert pipeline.calls == 0
+    assert not other_db.exists() and not (goal_dir / "example.json").exists()

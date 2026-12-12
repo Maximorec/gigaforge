@@ -142,36 +142,55 @@ class CheckpointJournal(IntentJournal):
 
     Latest JSON state only; older transitions retain hashes. The local DB is
     trusted, not authenticated. State may contain sensitive task/tool data.
+    Inspection uses SQLite mode=ro without schema or journal-mode changes.
+    SQLite can still create WAL/SHM sidecars or update its shared read marks.
     """
 
     def __init__(self, path: str | Path, *, max_state_bytes: int = 2 * 1024 * 1024,
-                 retain_initial: bool = False):
+                 retain_initial: bool = False, read_only: bool = False):
         if type(max_state_bytes) is not int or max_state_bytes <= 0:
             raise ValueError("invalid checkpoint size limit")
         path = Path(path).expanduser()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if read_only:
+            if path.resolve() != path.absolute() or not path.is_file():
+                raise NativeExecutionError("checkpoint inspection requires a canonical regular file")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":
             # SQLite inherits the DB mode for newly created WAL/SHM files.
             # Existing shared or non-regular files are rejected, not chmod'd.
-            try:
-                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            except FileExistsError:
-                info = path.lstat()
-                if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-                    raise NativeExecutionError("checkpoint DB must be a private regular file (0600)")
-                for suffix in ("-wal", "-shm", "-journal"):
-                    sidecar = Path(str(path) + suffix)
-                    try:
-                        mode = sidecar.lstat().st_mode
-                    except FileNotFoundError:
-                        continue
-                    if not stat.S_ISREG(mode) or mode & 0o077:
-                        raise NativeExecutionError("checkpoint SQLite sidecar is not private")
-            else:
-                os.close(fd)
-        super().__init__(path)
+            if not read_only:
+                try:
+                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                except FileExistsError:
+                    pass
+                else:
+                    os.close(fd)
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                raise NativeExecutionError("checkpoint DB must be a private regular file (0600)")
+            for suffix in ("-wal", "-shm", "-journal"):
+                sidecar = Path(str(path) + suffix)
+                try:
+                    mode = sidecar.lstat().st_mode
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(mode) or mode & 0o077:
+                    raise NativeExecutionError("checkpoint SQLite sidecar is not private")
         self.max_state_bytes = max_state_bytes
         self.retain_initial = retain_initial
+        self.read_only = read_only
+        if read_only:
+            # One snapshot covers both read_initial and prepare. Do not use
+            # immutable=1: a process crash can leave committed pages in the WAL.
+            self.db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+            try:
+                self.db.execute("BEGIN")
+            except BaseException:
+                self.close()
+                raise
+            return
+        super().__init__(path)
         try:
             self.db.execute("""CREATE TABLE IF NOT EXISTS forgeflow_cursors_v2 (
                 episode TEXT PRIMARY KEY, workflow TEXT NOT NULL, bound INTEGER NOT NULL,
@@ -198,9 +217,14 @@ class CheckpointJournal(IntentJournal):
     def prepare(self, episode: str, workflow: str, initial: dict, start: str,
                 bound: int, *, resume: bool) -> tuple[dict, str, int]:
         """Return verified cursor; creating/resuming never executes a node."""
+        if self.read_only and not resume:
+            raise NativeExecutionError("cannot create an episode during inspection")
         payload, initial_hash = self._encode(initial)
         with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+            if not self.read_only:
+                self.db.execute("BEGIN IMMEDIATE")
+            elif not self.db.in_transaction:
+                self.db.execute("BEGIN")
             cursor = self.db.execute("SELECT workflow,bound,start_node,initial_hash,seq,node,state_json,state_hash "
                                      "FROM forgeflow_cursors_v2 WHERE episode=?", (episode,)).fetchone()
             rows = self.db.execute("SELECT seq,node,status,input_hash,output_hash,next_node "
@@ -243,6 +267,13 @@ class CheckpointJournal(IntentJournal):
         """Return the opt-in original state; prepare() still validates the cursor/history."""
         if not self.retain_initial:
             raise NativeExecutionError("initial-state retention not enabled")
+        if self.read_only:
+            present = self.db.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+                "('forgeflow_initial_v1','forgeflow_cursors_v2','forgeflow_intents_v1')"
+            ).fetchone()[0]
+            if present != 3:
+                raise NativeExecutionError("no retained initial checkpoint")
         row = self.db.execute("SELECT i.state_json,c.initial_hash FROM forgeflow_initial_v1 i "
                               "JOIN forgeflow_cursors_v2 c USING(episode) WHERE episode=?", (episode,)).fetchone()
         if row is None:
@@ -312,6 +343,8 @@ async def execute(*, nodes: Mapping[str, Transition], schema: type, initial: Map
     episode = episode or uuid.uuid4().hex
     node, first_seq = start, 0
     if isinstance(journal, CheckpointJournal):
+        if journal.read_only:
+            raise NativeExecutionError("read-only journal cannot execute a workflow")
         if not isinstance(workflow_id, str) or not workflow_id.strip():
             raise ValueError("checkpoint mode requires a versioned workflow_id")
         identity = workflow_identity(workflow_id, nodes, schema)

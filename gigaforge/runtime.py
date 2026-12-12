@@ -426,17 +426,22 @@ class Runtime:
         goal_store = GoalStore(destination)
         strict_resume = False
         if resume:
-            from gigaforge.core.continuity import environment_id, inspect_cursor
+            from gigaforge.core.continuity import environment_id, inspect_resume
             from gigaforge.native_runtime import END
             identity = environment_id() if engine == "native" else ""
             goal_store._path(goal_id)
             journal_path = goal_store.root / f"{goal_id}.native.sqlite3"
             if identity and (journal_path.exists() or journal_path.is_symlink()):
-                _, _, node, _ = inspect_cursor(journal_path, goal_id)
+                _, _, node, _, _ = inspect_resume(
+                    goal_store, goal_id, identity=identity, goal=goal,
+                    conversation_context=kwargs.get("conversation_context", ""),
+                    additional_context=kwargs.get("additional_context", ""),
+                    checkpoint_path=kwargs.get("checkpoint_path"),
+                )
                 if node == END:
                     from gigaforge.core.langgraph_goal import run_goal_graph
-                    return run_goal_graph(self.pipeline, repo_root=destination, goal_id=goal_id,
-                                          store=goal_store, resume=True, engine=engine)
+                    return run_goal_graph(self.pipeline, repo_root=destination, goal=goal,
+                                          store=goal_store, engine=engine, **kwargs)
                 if node != "verify":
                     raise RuntimeError("continuity reconciliation: only author -> verify is resumable")
                 strict_resume = True

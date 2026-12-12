@@ -1,6 +1,7 @@
 """Real process crashes at Goal checkpoints; no provider credentials required."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -75,10 +76,16 @@ def project(tmp_path, monkeypatch):
     return root
 
 
+def child_environment(repo):
+    # Keep the offline runner's sitecustomize network guard in child processes.
+    paths = [str(repo), os.environ.get("PYTHONPATH", "")]
+    return {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, paths))}
+
+
 def interrupt(root, phase="author"):
     repo = Path(__file__).resolve().parents[1]
     result = subprocess.run([sys.executable, str(Path(__file__).resolve()), str(root), phase],
-                            cwd=repo, env={**os.environ, "PYTHONPATH": str(repo)},
+                            cwd=repo, env=child_environment(repo),
                             capture_output=True, timeout=30)
     assert result.returncode == 73, result.stderr.decode(errors="replace")
     return GoalStore(root).root / f"{GOAL}.native.sqlite3"
@@ -258,6 +265,144 @@ def test_runtime_repairs_terminal_projection_without_provider(project, monkeypat
     assert GoalStore(project).load(GOAL)["status"] == "completed"
 
 
+def test_terminal_repair_rejects_another_project_even_with_identical_goal_id(project):
+    source = interrupt(project, "publish")
+    other = project.parent / "other-project"
+    other.mkdir()
+    target = GoalStore(other).root / source.name
+    target.parent.mkdir(parents=True)
+    target.touch(mode=0o600)
+    # Copy a fully consistent checkpoint, including committed WAL pages.
+    with sqlite3.connect(source) as src, sqlite3.connect(target) as dst:
+        src.backup(dst)
+    before = inspect_journal(target)
+    with pytest.raises(NativeExecutionError, match="project or workspace"):
+        _runtime(other, provider=False).run_goal(goal_id=GOAL, engine="native", resume=True)
+    assert not GoalStore(other)._path(GOAL).exists()
+    assert not GoalWorkspace(other, GOAL).state_dir.exists()
+    assert inspect_journal(target) == before
+
+
+def test_terminal_repair_rejects_changed_request_and_environment(project, monkeypatch):
+    journal = interrupt(project, "publish")
+    projection = GoalStore(project)._path(GOAL)
+    before = projection.read_bytes(), inspect_journal(journal)
+    runtime = _runtime(project, provider=False)
+    for change in ({"goal": "other objective"}, {"conversation_context": "extra"},
+                   {"additional_context": "other task"}):
+        with pytest.raises(ValueError, match="cannot change objective or conversation context"):
+            runtime.run_goal(goal_id=GOAL, engine="native", resume=True, **change)
+    with pytest.raises(ValueError, match="canonical journal"):
+        runtime.run_goal(goal_id=GOAL, engine="native", resume=True,
+                         checkpoint_path=project.parent / "other.sqlite3")
+    monkeypatch.setenv("GIGAFORGE_CONTINUITY_ID", "2" * 64)
+    with pytest.raises(NativeExecutionError, match="environment identity changed"):
+        runtime.run_goal(goal_id=GOAL, engine="native", resume=True)
+    assert before == (projection.read_bytes(), inspect_journal(journal))
+    assert not (project.parent / "other.sqlite3").exists()
+
+
+@pytest.mark.parametrize("phase", ["author", "publish"])
+def test_conflicting_projection_is_not_rewritten_or_executed(project, phase, monkeypatch):
+    from gigaforge import runtime as mod
+
+    journal = interrupt(project, phase)
+    store = GoalStore(project)
+    projection = store._path(GOAL)
+    original = store.load(GOAL)
+    before = inspect_journal(journal)
+    monkeypatch.setattr(mod, "build_runtime", lambda **kw: pytest.fail("unexpected provider"))
+    for override in ({"goal_id": "unrelated"}, {"engine": "langgraph"}, {"goal": "unrelated"},
+                     {"workspace_root": "other"}, {"conversation_context": "changed"},
+                     {"budget_tokens": 200}, {"status": "completed", "tokens": 999}):
+        projection.write_text(json.dumps({**original, **override}), encoding="utf-8")
+        saved = projection.read_bytes()
+        with pytest.raises(NativeExecutionError, match="projection"):
+            _runtime(project).run_goal(goal_id=GOAL, engine="native", resume=True,
+                                       approve=lambda _: pytest.fail("unexpected approval"))
+        assert projection.read_bytes() == saved and inspect_journal(journal) == before
+
+
+def test_repeated_terminal_inspection_preserves_history_and_later_edits(project, monkeypatch):
+    journal = interrupt(project, "publish")
+    store = GoalStore(project)
+    store._path(GOAL).unlink()
+    result = invocation(project, resume=True)
+    restored = store.load(GOAL)
+    assert result.status == restored["status"] == "completed"
+    before = inspect_journal(journal)
+    (project / "calc.txt").write_text("new draft\n")
+    monkeypatch.setattr(GoalStore, "save", lambda *_: pytest.fail("already repaired"))
+    again = _runtime(project, provider=False).run_goal(goal_id=GOAL, engine="native", resume=True)
+    assert again.to_dict() == result.to_dict()
+    assert store.load(GOAL) == restored and inspect_journal(journal) == before
+    assert (project / "calc.txt").read_text() == "new draft\n"
+
+
+def test_recovery_does_not_initialize_an_unrelated_sqlite_file(project):
+    path = GoalStore(project).root / f"{GOAL}.native.sqlite3"
+    path.parent.mkdir(parents=True)
+    path.touch(mode=0o600)
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE unrelated(note TEXT)")
+    before = path.read_bytes()
+    with pytest.raises(NativeExecutionError, match="no retained initial"):
+        invocation(project, resume=True)
+    assert path.read_bytes() == before
+    assert not GoalStore(project)._path(GOAL).exists()
+
+
+def test_standalone_terminal_without_original_workspace_fails_closed(project):
+    # Direct native graph calls can produce journals with no workspace binding.
+    # A goal ID alone is insufficient to identify their origin during recovery.
+    result = run_goal_graph(Author(project), repo_root=project, goal_id=GOAL, goal="fix",
+                            engine="native", verifier=Verifier())
+    assert result.status == "completed"
+    record = GoalStore(project)._path(GOAL)
+    record.unlink()
+    with pytest.raises(NativeExecutionError, match="project or workspace"):
+        _runtime(project, provider=False).run_goal(goal_id=GOAL, engine="native", resume=True)
+    assert not record.exists()
+
+
+def test_saved_goal_id_must_match_projection_filename(project):
+    store = GoalStore(project)
+    store.save({"schema_version": 1, "goal_id": "other", "status": "completed", "goal": "other"})
+    store._path("other").rename(store._path(GOAL))
+    with pytest.raises(ValueError, match="goal_id"):
+        store.load(GOAL)
+
+
+def test_completed_native_projection_without_journal_cannot_move_projects(project, monkeypatch):
+    result = invocation(project)
+    assert result.status == "completed"
+    other = project.parent / "other"
+    other.mkdir()
+    target = GoalStore(other)._path(GOAL)
+    target.parent.mkdir(parents=True)
+    shutil.copyfile(GoalStore(project)._path(GOAL), target)
+    before = target.read_bytes()
+    monkeypatch.delenv("GIGAFORGE_CONTINUITY_ID")
+    with pytest.raises(ValueError, match="another project or workspace"):
+        _runtime(other, provider=False).run_goal(goal_id=GOAL, engine="native", resume=True)
+    assert target.read_bytes() == before and not GoalWorkspace(other, GOAL).state_dir.exists()
+
+
+def test_internal_projection_link_does_not_replace_another_record(project):
+    interrupt(project, "publish")
+    projected = GoalStore(project)._path(GOAL)
+    backup = projected.with_name("another-goal.json")
+    projected.rename(backup)
+    try:
+        projected.symlink_to(backup.name)
+    except OSError:
+        pytest.skip("symlink support unavailable")
+    before = backup.read_bytes()
+    with pytest.raises(ValueError, match="canonical"):
+        invocation(project, resume=True)
+    assert projected.is_symlink() and backup.read_bytes() == before
+
+
 def test_context_change_rejected(project):
     interrupt(project)
     with pytest.raises(ValueError, match="cannot change objective or conversation context"):
@@ -268,7 +413,7 @@ def test_concurrent_recovery_runs_verification_once(project):
     journal = interrupt(project)
     repo = Path(__file__).resolve().parents[1]
     command = [sys.executable, str(Path(__file__).resolve()), str(project), "race"]
-    env = {**os.environ, "PYTHONPATH": str(repo)}
+    env = child_environment(repo)
     processes = [subprocess.Popen(command, cwd=repo, env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE) for _ in range(2)]
     try:

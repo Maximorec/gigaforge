@@ -30,7 +30,10 @@ Item {
         arrivalAccent = 0
     }
     onTaskRevisionChanged: clearArrival()
-    onSessionIdentityChanged: clearArrival()
+    onSessionIdentityChanged: {
+        clearArrival()
+        if (findBar && findBar.opened) closeFind(false)
+    }
     onArrivalRevisionChanged: {
         // The bridge only increments on a live completion event, not history
         // restoration or scrolling. It is independent of the 250-row buffer.
@@ -59,6 +62,47 @@ Item {
     )
     readonly property bool readingTranscript: visible && transcript.visible && (transcript.moving || transcriptBar.pressed || (!transcript.followTail && !transcript.atYEnd))
     signal projectFolderRequested()
+
+    readonly property bool canFind: visible && bridge.mode === "chat" && !bridge.running && transcript.count > 0
+    property Item findReturnFocus: null
+    property var findAnchor: null
+    onCanFindChanged: if (!canFind && findBar && findBar.opened) closeFind(false)
+
+    function openFind() {
+        if (!canFind) return
+        if (!findBar.opened) {
+            transcript.cancelFlick()
+            const y = transcript.contentY
+            let row = transcript.indexAt(1, y + 1)
+            if (row < 0) row = transcript.indexAt(1, y + transcript.spacing + 1)
+            const item = transcript.itemAtIndex(row)
+            findAnchor = { row: row, offset: item ? y - item.y : 0,
+                           follow: transcript.followTail && transcript.atYEnd, session: sessionIdentity }
+            findReturnFocus = root.host.activeFocusItem
+            transcript.followTail = false
+        }
+        findBar.open()
+    }
+
+    function closeFind(restore) {
+        const anchor = findAnchor
+        const previous = findReturnFocus
+        findAnchor = null
+        findReturnFocus = null
+        findBar.reset()
+        transcript.followTail = !restore || anchor.follow
+        if (!restore) return
+        if (previous && previous.visible && previous.enabled) previous.forceActiveFocus(Qt.ShortcutFocusReason)
+        else findButton.forceActiveFocus(Qt.ShortcutFocusReason)
+        if (anchor.follow) scrollToLatest()
+        else if (anchor.row >= 0) Qt.callLater(function() {
+            if (findBar.opened || sessionIdentity !== anchor.session || anchor.row >= transcript.count) return
+            transcript.forceLayout()
+            transcript.positionViewAtIndex(anchor.row, ListView.Beginning)
+            const item = transcript.itemAtIndex(anchor.row)
+            if (item) transcript.place(item.y + anchor.offset)
+        })
+    }
 
     function scrollToLatest() {
         resultArrivalPending = false
@@ -155,9 +199,20 @@ Item {
         ColumnLayout {
             anchors.fill: parent
             spacing: (bridge.mode === "chat" ? 10 : 6) * root.host.densityScale
+            TranscriptFind {
+                id: findBar
+                events: root.host.chatTranscriptEvents
+                language: root.host.lang
+                textScale: root.host.textScale
+                tokens: themeTokens
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.max(root.headerCoreSize, implicitHeight)
+                onDismiss: root.closeFind(true)
+                onReveal: transcript.revealMatch()
+            }
             RowLayout {
                 objectName: "forgeConversationHeader"
-                visible: bridge.mode === "chat"
+                visible: bridge.mode === "chat" && !findBar.opened
                 Layout.fillWidth: true
                 spacing: 9 * root.host.densityScale
                 LivingCore {
@@ -265,6 +320,45 @@ Item {
                     }
                 }
                 Button {
+                    id: findButton
+                    objectName: "openTranscriptFind"
+                    visible: root.canFind
+                    Layout.preferredWidth: root.width < 600 ? 34 : 92
+                    Layout.preferredHeight: 34
+                    padding: 0
+                    Accessible.name: root.host.tr("Найти в чате", "Find in chat") + " · Ctrl+F"
+                    ToolTip.visible: hovered
+                    ToolTip.text: Accessible.name
+                    onClicked: root.openFind()
+                    background: Rectangle {
+                        radius: themeTokens.radiusControl
+                        color: findButton.hovered ? themeTokens.primaryTint : themeTokens.surface2
+                        border.width: findButton.visualFocus ? 2 : 1
+                        border.color: findButton.visualFocus ? themeTokens.primaryInk : themeTokens.controlLine
+                    }
+                    contentItem: Item {
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 4
+                            SmartIcon {
+                                width: 24
+                                height: 24
+                                kind: "search"
+                                accent: themeTokens.primaryInk
+                                ring: "transparent"
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: root.width >= 600
+                                text: "Ctrl+F"
+                                font.family: themeTokens.mono
+                                font.pixelSize: 11
+                                color: themeTokens.ink2
+                            }
+                        }
+                    }
+                }
+                Button {
                     objectName: "headerScrollToLatestButton"
                     visible: transcript.count > 0 && !transcript.atYEnd
                     Layout.preferredWidth: visible ? 30 * root.host.densityScale : 0
@@ -369,8 +463,27 @@ Item {
                 model: root.host.chatTranscriptEvents
                 boundsBehavior: Flickable.StopAtBounds
                 property bool followTail: true
+                function place(y) {
+                    const last = originY + Math.max(0, contentHeight - height)
+                    contentY = Math.max(originY, Math.min(last, y))
+                }
+                function revealMatch() {
+                    if (!findBar.opened || !findBar.hit) return
+                    positionViewAtIndex(findBar.hit.row, ListView.Beginning)
+                    // Delegates may not exist until the jump. Resolve the
+                    // current hit on the next layout, never a captured row.
+                    Qt.callLater(transcript.centerMatch)
+                }
+                function centerMatch() {
+                    if (!findBar.opened || !findBar.hit) return
+                    forceLayout()
+                    const item = itemAtIndex(findBar.hit.row)
+                    if (item) item.centerSelection()
+                }
+                onWidthChanged: if (findBar.opened) Qt.callLater(transcript.revealMatch)
+                onHeightChanged: if (findBar.opened) Qt.callLater(transcript.revealMatch)
                 onMovementStarted: if (root.host.smartComposition || root.host.temporalDesign) followTail = false
-                onMovementEnded: { followTail = atYEnd; if (followTail) root.resultArrivalPending = false }
+                onMovementEnded: { followTail = !findBar.opened && atYEnd; if (followTail) root.resultArrivalPending = false }
                 onCountChanged: if (followTail) root.scrollToLatest()
                 ScrollBar.vertical: ScrollBar {
                     id: transcriptBar
@@ -380,6 +493,17 @@ Item {
                 delegate: Item {
                     id: messageRow
                     required property var modelData
+                    required property int index
+                    readonly property bool isMatch: !!findBar.hit && findBar.hit.row === index
+
+                    function centerSelection() {
+                        const editor = selectedBody.item
+                        if (!isMatch || !editor) return
+                        editor.select(findBar.hit.start, findBar.hit.end)
+                        const glyph = editor.positionToRectangle(findBar.hit.start)
+                        const point = editor.mapToItem(transcript.contentItem, glyph.x, glyph.y)
+                        transcript.place(point.y - (transcript.height - glyph.height) / 2)
+                    }
                     property bool fromUser: (modelData.data || {}).role === "user"
                     property bool toolGroup: modelData.kind === "toolGroup"
                     property bool activityMetaOnly: toolGroup && modelData.activityMetaOnly === true
@@ -395,6 +519,7 @@ Item {
                     height: toolGroup
                         ? actionContent.height + 6 : messageBubble.height + 6
                     Behavior on height {
+                        enabled: !findBar.opened
                         NumberAnimation {
                             duration: bridge.motionEnabled && (!root.host.temporalDesign || (root.host.tempoMotion && transcript.followTail)) ? 170 : 0
                             easing.type: Easing.OutCubic
@@ -449,7 +574,7 @@ Item {
                             Text {
                                 id: bodyText
                                 font.family: themeTokens.text
-                                visible: !!modelData.text
+                                visible: !messageRow.isMatch && !!modelData.text
                                          && modelData.kind !== "snapshot"
                                          && modelData.kind !== "step"
                                          && modelData.kind !== "tool"
@@ -464,6 +589,33 @@ Item {
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
+                            }
+                            // Only the active hit needs a selectable document.
+                            // Keep message data plain, including strings like
+                            // "<b>" or "&", and never mutate the original Text.
+                            Loader {
+                                id: selectedBody
+                                active: messageRow.isMatch
+                                visible: active
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                // A user may scroll off this row and back. Restore
+                                // the highlight without hijacking their scroll.
+                                onLoaded: if (findBar.hit) item.select(findBar.hit.start, findBar.hit.end)
+                                sourceComponent: TextEdit {
+                                    objectName: "transcriptMatchText"
+                                    readOnly: true
+                                    activeFocusOnPress: false
+                                    activeFocusOnTab: false
+                                    persistentSelection: true
+                                    textFormat: TextEdit.PlainText
+                                    wrapMode: TextEdit.Wrap
+                                    text: bodyText.text
+                                    font: bodyText.font
+                                    color: bodyText.color
+                                    selectionColor: themeTokens.primaryInk
+                                    selectedTextColor: themeTokens.actionInk
+                                }
                             }
                             Button {
                                 visible: modelData.kind === "say" && bodyText.text.trim().length > 0 && bodyText.text.length <= 6000

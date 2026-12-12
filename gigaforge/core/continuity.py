@@ -6,6 +6,7 @@ hashes are not an OS snapshot, sandbox, signature or provider usage receipt.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import stat
@@ -136,7 +137,7 @@ def inspect_cursor(path: Path, goal_id: str):
     from gigaforge.core.langgraph_goal import GOAL_NODES, GoalState
     if not path.is_file() or path.resolve() != path.absolute():
         raise NativeExecutionError("continuity reconciliation: missing private journal")
-    with CheckpointJournal(path, max_state_bytes=STATE_LIMIT, retain_initial=True) as journal:
+    with CheckpointJournal(path, max_state_bytes=STATE_LIMIT, retain_initial=True, read_only=True) as journal:
         initial = journal.read_initial(goal_id)
         if (initial.get("goal_id") != goal_id or not isinstance(initial.get("continuity_id"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", initial["continuity_id"])
@@ -149,9 +150,58 @@ def inspect_cursor(path: Path, goal_id: str):
         )
     if (set(state) - StateReducer(GoalState).fields or node not in (*GOAL_NODES, END)
             or any(state.get(field) != initial.get(field) for field in
-                   ("goal_id", "goal", "continuity_id", "budget_tokens", "max_cycles", "require_approval"))):
+                   ("goal_id", "goal", "continuity_id", "budget_tokens", "max_cycles",
+                    "require_approval", "conversation_context", "workspace_root", "started_at",
+                    "max_fix_iterations", "use_subagents", "files", "symbols"))):
         raise NativeExecutionError("continuity reconciliation: immutable state mismatch")
     return initial, state, node, seq
+
+
+def inspect_resume(store, goal_id: str, *, identity: str, goal: str = "",
+                   conversation_context: str = "", additional_context: str = "",
+                   checkpoint_path: str | Path | None = None):
+    """Bind recovery to the original project and inputs, including terminal repair.
+
+    The workspace copy may already have been deleted after publication. Compare
+    the recorded absolute name, never recreate the copy or follow a path supplied
+    by the checkpoint. A bare goal ID is not a cross-project session identity.
+    Legacy cursors without that binding must be reconciled manually. As with the
+    workspace, the host must quiesce other writers: inspection and atomic JSON
+    replacement are not a cross-process compare-and-swap.
+    """
+    from gigaforge.core.goal_workspace import GoalWorkspace
+
+    projection = store._path(goal_id)
+    path = store.root / f"{goal_id}.native.sqlite3"
+    if checkpoint_path is not None and Path(checkpoint_path).resolve() != path.resolve():
+        raise ValueError("native Goal uses its canonical journal in GoalStore")
+    original, state, node, seq = inspect_cursor(path, goal_id)
+    if original.get("workspace_root") != str(GoalWorkspace(store.repo_root, goal_id).root):
+        raise NativeExecutionError("continuity reconciliation: original project or workspace mismatch")
+    if not identity or identity != original["continuity_id"]:
+        raise NativeExecutionError("continuity reconciliation: external environment identity changed")
+    if (goal and goal.strip() != original["goal"]) or additional_context or conversation_context:
+        raise ValueError("continuity reconciliation: cannot change objective or conversation context on resume")
+
+    # A missing or unreadable JSON projection can be rebuilt from a validated
+    # cursor. A valid record identifying *another* run must not be overwritten.
+    previous = None
+    if projection.exists():
+        if not projection.is_file():
+            raise NativeExecutionError("continuity reconciliation: invalid projection path")
+        try:
+            previous = store.load(goal_id)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            pass
+        except ValueError as exc:
+            raise NativeExecutionError("continuity reconciliation: projection identity mismatch") from exc
+    if previous is not None:
+        fields = ("goal", "workspace_root", "conversation_context", "budget_tokens")
+        if (previous.get("engine") != "native"
+                or any(previous.get(k) != original.get(k) for k in fields)
+                or (node != END and previous.get("status") != "running")):
+            raise NativeExecutionError("continuity reconciliation: conflicting projection")
+    return original, state, node, seq, previous
 
 
 def admit(initial, state, node, seq, *, identity, workspace, require_approval):

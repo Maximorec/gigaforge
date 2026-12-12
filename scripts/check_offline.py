@@ -18,6 +18,7 @@ NATIVE = (
     "equilibrium_integration",
     "economy_integration",
     "conductor_integration",
+    "continuity_integration",
     "symbiosis_integration",
     "energetics_integration",
     "parallel_tools",

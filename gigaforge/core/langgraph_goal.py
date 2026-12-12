@@ -981,9 +981,10 @@ def run_goal_graph(
     if budget_tokens < 0:
         raise ValueError("budget_tokens cannot be negative")
 
-    from gigaforge.core.continuity import environment_id, inspect_cursor, admit
-    from gigaforge.native_runtime import END
+    from gigaforge.core.continuity import admit, environment_id, inspect_resume
     from gigaforge.core.goal_proposal import load_policy
+    from gigaforge.native_runtime import END, NativeExecutionError
+
     proposal_policy = load_policy()
     if proposal_policy is not None and engine != "native":
         raise ValueError("proposal mode requires native Goal")
@@ -998,17 +999,30 @@ def run_goal_graph(
         goal_store._path(goal_id)
         journal_path = goal_store.root / f"{goal_id}.native.sqlite3"
         if engine == "native" and identity and (journal_path.exists() or journal_path.is_symlink()):
-            original, recovered, node, seq = inspect_cursor(journal_path, goal_id)
+            original, recovered, node, seq, previous = inspect_resume(
+                goal_store, goal_id, identity=identity, goal=goal,
+                conversation_context=conversation_context, additional_context=additional_context,
+                checkpoint_path=checkpoint_path,
+            )
+            if workspace is not None:
+                if (workspace.destination != goal_store.repo_root or root != workspace.root
+                        or str(root) != original["workspace_root"]):
+                    raise NativeExecutionError("continuity reconciliation: project or workspace mismatch")
+            elif root != goal_store.repo_root and str(root) != original["workspace_root"]:
+                raise NativeExecutionError("continuity reconciliation: destination mismatch")
             if node == END:
                 record = _record_from_values(recovered, engine="native")
+                # A terminal resume is inspection, not another publication.
+                # Preserve a valid historical timestamp and never replace a
+                # conflicting closed record with an earlier session's result.
+                if previous is not None and previous.get("status") != "running":
+                    if {**previous, "updated_at": record["updated_at"]} != record:
+                        raise NativeExecutionError("continuity reconciliation: conflicting closed projection")
+                    return _result_from_record(previous)
                 goal_store.save(record)
                 return _result_from_record(record)
-            if (goal and goal.strip() != original["goal"]) or additional_context or conversation_context:
-                raise ValueError("continuity reconciliation: cannot change objective or conversation context on resume")
-            if workspace is None or root != Path(workspace.root).resolve():
+            if workspace is None:
                 raise RuntimeError("continuity reconciliation: original isolated workspace required")
-            if workspace.destination != goal_store.repo_root:
-                raise RuntimeError("continuity reconciliation: destination mismatch")
             workspace.prepare(resume=True, strict_resume=True)
             admit(original, recovered, node, seq, identity=identity, workspace=workspace,
                   require_approval=approve is not None or gate is not None)
@@ -1038,9 +1052,6 @@ def run_goal_graph(
         conversation_context = _merge_conversation_context(
             prior_context, conversation_context, additional_context
         )
-    if resume and not native_resume:
-        saved_record["conversation_context"] = conversation_context
-        goal_store.save(saved_record)
     assert goal_id is not None
     if proposal_policy is not None:
         if approve is None and gate is None:
@@ -1053,8 +1064,15 @@ def run_goal_graph(
         proposal_policy.validate_workspace(workspace, fresh=not native_resume)
     goal_store._path(goal_id)  # validate ID and destination before constructing DB path
     native_path = goal_store.root / f"{goal_id}.native.sqlite3"
-    if engine == "langgraph" and native_path.exists():
+    if engine == "langgraph" and (native_path.exists() or native_path.is_symlink()):
         raise RuntimeError("native Goal journal exists; do not replay through another backend")
+    if engine == "langgraph" and checkpointer is None and not checkpoint_path:
+        checkpoint_path = root / ".gigaforge" / "goals" / f"{goal_id}.graph.sqlite3"
+        if checkpoint_path.resolve() != checkpoint_path.absolute():
+            raise ValueError("default Goal checkpoint path must be canonical")
+    if resume and not native_resume:
+        saved_record["conversation_context"] = conversation_context
+        goal_store.save(saved_record)
     if engine == "native":
         if checkpoint_path is not None and Path(checkpoint_path).resolve() != native_path.resolve():
             raise ValueError("native Goal uses its canonical journal in GoalStore")
@@ -1089,8 +1107,7 @@ def run_goal_graph(
             })
     owned_conn = None
     if engine == "langgraph" and checkpointer is None:
-        path = checkpoint_path or (root / ".gigaforge" / "goals" / f"{goal_id}.graph.sqlite3")
-        checkpointer, owned_conn = open_checkpointer(path)
+        checkpointer, owned_conn = open_checkpointer(checkpoint_path)
 
     graph = build_goal_graph(
         pipeline,

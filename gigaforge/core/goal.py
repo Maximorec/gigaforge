@@ -167,6 +167,11 @@ class GoalStore:
                 raise ValueError(f"goal {goal_id!r} does not exist") from exc
             if not isinstance(payload, dict) or payload.get("schema_version") != 1:
                 raise ValueError(f"goal {goal_id!r} has an unsupported state format")
+            if payload.get("goal_id") != goal_id:
+                raise ValueError("saved goal_id does not match the requested goal")
+            if (payload.get("engine") == "native" and payload.get("workspace_root")
+                    and payload["workspace_root"] != str(GoalWorkspace(self.repo_root, goal_id).root)):
+                raise ValueError("saved goal belongs to another project or workspace")
             return payload
 
     def list_recent(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -235,9 +240,12 @@ class GoalStore:
             raise ValueError("goal_id must contain 1-80 letters, digits, underscores, or hyphens")
         candidate = self.root / f"{goal_id}.json"
         try:
-            candidate.resolve().relative_to(self.repo_root)
+            resolved = candidate.resolve()
+            resolved.relative_to(self.repo_root)
         except ValueError as exc:
             raise ValueError("goal state path escapes the repository root") from exc
+        if resolved != candidate.absolute():
+            raise ValueError("goal state path must be canonical")
         return candidate
 
 
