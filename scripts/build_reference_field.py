@@ -1,4 +1,4 @@
-"""Build the host renderer from the immutable reference and a narrow transport patch.
+"""Build the optics-only host from the immutable standalone reference.
 The original remains byte-for-byte unchanged. Rebuilding is deterministic.
 Legacy snapshots (no semanticEnabled) retain the original arithmetic/geometry.
 """
@@ -75,12 +75,89 @@ PATCHES = [
 ]
 SCRIPTS = '<script src="composition.js"></script><script src="semantic.js"></script><script src="morph.js"></script><script src="lux.js"></script><script src="harmonia.js"></script><script src="host-budget.js"></script><script src="host-adapter.js"></script>'
 
+# The standalone reference is an entire demo application. The embedded host
+# needs only its math, shaders and two transparent layers. Extract sections by
+# unique markers so a source revision fails loudly instead of silently pulling
+# the demo's CSS, example chat, controls, storage or event handlers into Qt.
+HOST_SHELL = """<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GigaForge · Optics</title>
+<style>
+html,body,#shell,canvas{position:absolute;inset:0;width:100%;height:100%;margin:0;overflow:hidden;background:transparent;pointer-events:none}
+#gpuField{display:none}
+</style></head>
+<body aria-hidden="true"><div id="shell" inert><canvas id="gpuField"></canvas><canvas id="field"></canvas></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+"""
+
+
+def _section(source: str, start: str, end: str) -> str:
+    for marker in (start, end):
+        if source.count(marker) != 1:
+            raise ValueError(f'Unexpected optics section marker: {marker}')
+    return source[source.index(start):source.index(end, source.index(start) + len(start))]
+
+
+def _optics_page(raw: str) -> str:
+    # Keep visual validation and the original frame governor. Only native Qt
+    # supplies geometry, masks, graph events, focus, state and motion settings.
+    script = ''.join((
+        _section(raw, 'const states=[', 'const nav=['),
+        _section(raw, 'const defaults={', 'try{cfg={...cfg,'),
+        "\nlet selected=0,view='chat',simPulse=-99,simTime=0,neuralStart=-99;\n",
+        _section(raw, 'const reduced=matchMedia(', 'const visualSnapshot='),
+        _section(raw, 'let topologyGhosts=', 'const save='),
+        'function activeFor(){return null}\n',
+        _section(raw, '// Living Flow Engine:', 'function setText20('),
+        _section(raw, 'function frame(now)', "setText20('engineStatus'"),
+        '}if(moving||geoPending||dirty)raf=requestAnimationFrame(frame)}\n',
+        _section(raw, '// Quantum Fiber Renderer', '// Preset studio:'),
+    ))
+    # Remove demo-only branches while retaining all spline, transport, timing,
+    # exposure and masking code. There is deliberately no synthetic/focus DOM.
+    for start, end, replacement in (
+        ('const el=document.activeElement;', 'if(pointerField.active)add(', ''),
+        ("const node=document.querySelector('.graph-node.running')", "function fieldForceAt(", "}\n"),
+        ('function enterDemo()', 'const edgeKey=', ''),
+        ('function topologyEdges()', 'function buildNetwork(', 'function topologyEdges(){return hostEdges.slice()}\n'),
+        ('function rect(el)', 'function catmull(', 'function rect(id){return null}\n'),
+        ('const active=document.activeElement,area=', 'focusTarget=area?', 'const area=window.GFPhotonicHost?.attentionArea();'),
+        ('const el=$(({hero:', 'function geometry()', '}}\n'),
+        ('// Protect all navigation text,', 'buildSovereignGeometry(A,C,L,R);', ''),
+        ('// Local demo network.', 'function opticalMembranes(', 'function drawBridgeSignals(power,t){}\n'),
+    ):
+        script = script.replace(_section(script, start, end), replacement, 1)
+    for old, new in (
+        ("let bridgeSource='demo'", "let bridgeSource='host'"),
+        ("&&!document.querySelector('dialog[open]')", ''),
+        ("visible=!document.hidden", "visible=false"),
+        ('!!document.activeElement?.closest("#prompt,input,textarea,[contenteditable=true]")', 'window.GFPhotonicHost?.typing()'),
+        ("document.querySelectorAll('.graph-node').forEach((n,i)=>{const r=rect(n);", "hostEdges.forEach(({to:i})=>{const r=rect('node'+i);"),
+        ('updateNetworkLabel();', ''),
+        ('buildSovereignGeometry(A,C,L,R);rebuildReadMask();', 'buildSovereignGeometry(A,C,L,R);'),
+        ('drawNeural(power,t);', 'drawBridgeSignals(power,t);'),
+        ('if($("studioDiagnostics")&&$("settingsDialog").open)updateStudioDiagnostics();', ''),
+        ('if(spectrumOn())addStops(bg,', 'if(window.GFPhotonicHost?.atmosphere())addStops(bg,window.GFPhotonicHost.atmosphere());else if(spectrumOn())addStops(bg,'),
+    ):
+        if script.count(old) != 1:
+            raise ValueError(f'Unexpected host-only marker: {old}')
+        script = script.replace(old, new, 1)
+    # Pass IDs rather than DOM elements. No fake buttons / nodes are needed.
+    for name in ('sidebar', 'context', 'hero', 'composer', 'graphArea', 'heroCore',
+                 'graphCore', 'graphFoot', 'chat', 'orchestration'):
+        script = script.replace(f"$('{name}')", f"'{name}'")
+    return HOST_SHELL + script + '</script>' + SCRIPTS + '</body></html>\n'
+
+
 def build(raw: str) -> str:
     for old,new in PATCHES:
         assert raw.count(old)==1, f'Unexpected reference patch anchor: {old}'
         raw=raw.replace(old,new,1)
-    assert raw.count('</body></html>')==1
-    return raw.replace('</body></html>',SCRIPTS+'</body></html>',1)
+    return _optics_page(raw)
 
 if __name__ == '__main__':
     raw=source.read_bytes()

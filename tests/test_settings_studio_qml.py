@@ -81,11 +81,20 @@ def _launch():
         menu = item("settingsMenu")
         view = item("settingsScrollView")
         assert menu.property("section") == 0 and bridge.offlinePreview
+        ramps = set()
         for theme in ("pearl", "graphite", "verdant", "jubilee"):
             tile = "settingsThemeButton_" + theme
             click(tile)
             assert bridge.appearanceTheme == theme and item(tile).property("selected")
             assert item("settingsThemePreview_" + theme).height() >= 48
+            # A swatch, the background and its label must never disagree.
+            preview = item("settingsThemeBeam_" + theme).childItems()[0]
+            palette = tuple(preview.property("beamPalette").toVariant())
+            assert len(palette) == 5
+            assert tuple(item("livingField").property("resolvedPalette").toVariant()) == palette
+            assert item("settingsLightingPalette").property("note") == item(tile).property("text")
+            ramps.add(palette)
+        assert len(ramps) == 4
         click("settingsDensity_compact")
         assert bridge.density == "compact"
         click("settingsDensity_airy")
@@ -117,12 +126,38 @@ def _launch():
         assert item("settingsLevel_intensity").property("value") == original - 1
         click("settingsLightMotion")
         assert not item("settingsLightMotion").property("checked")
+        # A still background is not a request to disable button feedback.
+        bridge.setMotionEnabled(True)
+        sync()
+        assert window.property("shellMotion") and not window.property("graphicsMoving")
+        assert not item("settingsLevel_speed").isEnabled()
+        bridge.setMotionEnabled(False)
+        sync()
+        click("settingsRendererDetails")
+        assert item("settingsRendererStatus").property("text") == window.property("graphicsRenderer")
+        assert item("settingsNativeBudget").isVisible()
+        safety_position = item("safeGraphicsPreference").mapToScene(QPointF())
         click("safeGraphicsPreference")
         assert window.property("safeGraphics")
+        assert item("safeGraphicsPreference").mapToScene(QPointF()) == safety_position
         assert not item("settingsLevel_speed").isEnabled()
         assert not item("settingsQuality_high").isEnabled()
+        assert not item("settingsNativeBudget").isVisible()
+        assert item("settingsRendererStatus").property("text") == window.property("graphicsRenderer")
+        # Safe graphics keeps the palette and allows the still waves to be
+        # dimmed or removed, without waking either accelerated renderer.
+        intensity = item("settingsLevel_intensity")
+        assert intensity.isEnabled()
+        intensity.forceActiveFocus()
+        key(Qt.Key_End)
+        assert intensity.property("value") == 100
+        key(Qt.Key_Home)
+        assert intensity.property("value") == 0
+        assert not item("prismSeamLoader").property("active")
+        assert not window.property("graphicsMoving")
         click("settingsLightingReset")
         assert item("settingsLevel_intensity").property("value") == original
+        assert item("prismSeamLoader").property("active")
         assert window.property("safeGraphics") and not item("settingsLightMotion").property("checked")
         assert not bridge.motionEnabled
         click("safeGraphicsPreference")

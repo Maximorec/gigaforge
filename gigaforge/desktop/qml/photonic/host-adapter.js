@@ -1,9 +1,9 @@
 /* Harness adapter: extends the original choreography and keeps its spatial equations.
- * The reference is immutable; the generated host applies a narrow phase patch.
- * Only local, geometry-only snapshots enter this page. */
+ * The embedded page contains only the optical engine and transparent canvases.
+ * Only local geometry, visual settings and bounded activity metadata enter it. */
 (() => {
   'use strict';
-  const originalGeometry = geometry, originalRect = rect, originalMask = mask;
+  const originalGeometry = geometry;
   let morphActive=[], morphRevision=0, spatialInitialized=false;
   let luxLive=null,luxCanvas=false, harmonyReport=null,harmonyBudget=null;
   const harmonyOn=()=>snapshot?.harmonia===true;
@@ -12,8 +12,42 @@
   let snapshot = null, geometryKey = '', maskKey = '', settingsKey = '', first = true;
   let rendered = 0, geometryBuilds=0, failure = '', hostFocus = null, lastClick=0;
   let maskPending=false, maskBuilds=0;
+  // Only the native shell owns appearance. Do not select or persist another
+  // visual profile in the renderer. Isolated legacy captures without optics
+  // still use the original palette, spectrum, theme and semantic colours.
+  const validHex = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+  function cleanOptics(value) {
+    if (!value || !['jubilee','graphite','verdant','pearl'].includes(value.theme)
+        || !Array.isArray(value.stops) || value.stops.length !== 5) return null;
+    const stops = Array.from(value.stops);
+    return stops.every(validHex) ? {theme:value.theme, stops} : null;
+  }
+  let optics=null, materialBands=null, atmosphere=null;
+  const legacyBands=rawPaletteSet, legacyFieldColor=uiFieldColor;
+  rawPaletteSet=()=>materialBands || legacyBands();
+  uiFieldColor=(i,fallback)=>optics ? optics.stops[i%5] : legacyFieldColor(i,fallback);
+  const stateTint=i=>optics ? optics.stops[i%5] : originalTint(i);
+  const panelStops={chat:3,graph:6,context:4,composer:2};
+  function recolor(next) {
+    const stops=next?.stops;
+    optics=next;
+    // Keep both bands on the same rim-to-rim ramp as the native fallback;
+    // buildFramePalette still applies a distinct chromatic phase per band.
+    materialBands=stops ? [stops,stops] : null;
+    atmosphere=stops ? stops.map(c=>c+'0c') : null;
+    // Snap only the colours, even when motion is disabled. Geometry, masks,
+    // semantic phase, transport and the WebGL context remain live.
+    liveTint=stateTint(selected);
+    colorFloat=rgb(liveTint);
+    paletteLive=null;
+    for(const p of panelFields) {
+      if(p.role==='hero') p.color=liveTint;
+      else if(stops) p.color=stops[panelStops[p.role]%5];
+    }
+    for(const it of interactions) it.color=liveTint;
+  }
   const originalAgentColor=getAgentColor;
-  getAgentColor = i => {const c=snapshot?.colors?.[i];return typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c)?c:originalAgentColor(i);};
+  getAgentColor = i => {const c=snapshot?.colors?.[i];return validHex(c)?c:optics?optics.stops[i%5]:originalAgentColor(i);};
   // Use the reference's eight-sample glow on its actual spline. The real host
   // emits start/finish; unlike the demo it never invents lateral transfers.
   drawBridgeSignals = (power,t) => {
@@ -54,8 +88,7 @@
   const originalRoleWeight=roleWeight, originalAttention=updateAttention;
   updateAttention=(dt,moving)=>{
     originalAttention(dt,moving);
-    // The original attention function uses a hidden DOM focus proxy. Forma
-    // resolves priority from native coordinates and transcript intent instead.
+    // Priority is derived from native coordinates and transcript intent.
     if(smartOn()&&smartPlan)attentionRole=smartPlan.primary;
   };
   roleWeight=role=>originalRoleWeight(role)*(snapshot?.compositionEnabled?Math.sqrt(compositionGains[role]??1):1);
@@ -108,24 +141,26 @@
       liveChoreo[key]+=(v-liveChoreo[key])*k;
     }
     liveChoreo.name=target.name+' · '+name;
-    const targetTint=hexMix(originalTint(selected),sig.tint,Math.min(.86,sig.palette*1.35));
+    // Express task changes by borrowing a neighbouring stop of this material,
+    // never a competing hard-coded task palette over the selected theme.
+    const targetTint=hexMix(stateTint(selected),optics?stateTint(selected+1):sig.tint,Math.min(.86,sig.palette*1.35));
     colorFloat=setColor(colorFloat,rgb(targetTint),k);liveTint=asHex(colorFloat);
     for(const key of ['width','bend','palette'])semanticLive[key]+=(sig[key]-semanticLive[key])*k;
-    const desired=taskPalettes[name]||taskPalettes.dialogue;
+    const desired=optics?.stops||taskPalettes[name]||taskPalettes.dialogue;
     if(!paletteLive)paletteLive=desired.map(rgb);
     paletteLive=paletteLive.map((a,i)=>setColor(a,rgb(desired[i]),k));
     for(let i=0;i<7;i++)phaseWeights[i]+=(Number(i===selected)-phaseWeights[i])*k;
     for(let i=0;i<6;i++)agentGains[i]+=((snapshot.activeAgents||[]).includes(i)?1.8-agentGains[i]:1-agentGains[i])*k;
     if(harmonyOn())updateOptics(dt,moving);
   };
-  getStateColor=(i=selected)=>semanticOn()&&i===selected?liveTint:originalTint(i);
+  getStateColor=(i=selected)=>semanticOn()&&i===selected?liveTint:stateTint(i);
   sculptWidth=r=>originalWidth(r)*(semanticOn()&&r.kind!=='agent'?semanticLive.width:1)*(r.kind!=='agent'?Math.pow(compositionGain(r),.22):1);
   sculptBend=r=>originalBend(r)*(semanticOn()&&r.kind!=='agent'?semanticLive.bend:1);
   routeGain=r=>originalGain(r)*(semanticOn()&&r.edge?(agentGains[r.edge.to]??1):1)*Math.sqrt(compositionGain(r));
   buildFramePalette=t=>{
     const result=originalPalette(t);if(!semanticOn()||!paletteLive)return result;
     const strength=semanticLive.palette*(cfg.palette==='custom'?.45:1);
-    return result.map((a,j)=>a.map((c,i)=>hexMix(c,asHex(paletteLive[(i+j*2)%5]),strength)));
+    return result.map((a,j)=>a.map((c,i)=>hexMix(c,asHex(paletteLive[optics?i:(i+j*2)%5]),strength)));
   };
   const originalDraw = draw;
   const originalFrame = frame;
@@ -159,22 +194,25 @@
       if(raf)cancelAnimationFrame(raf);raf=0;
     }
   };
-  const css = document.createElement('style');
-  css.textContent = `html,body,#shell{background:transparent!important;margin:0!important;overflow:hidden!important}
-    #shell{position:absolute!important;inset:0!important;width:100vw!important;height:100vh!important;min-height:0!important;padding:0!important;display:block!important;isolation:isolate!important}
-    #shell>*:not(canvas),body>*:not(#shell){visibility:hidden!important;pointer-events:none!important}
-    #field,#gpuField{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;pointer-events:none!important}`;
-  document.head.append(css);
-  cancelAnimationFrame(raf); raf=0; visible=true; cfg.motion=false;
-  bridgeSource='host'; hostEdges=[]; hostExplicit=true; bridgeSignals=[]; energyMemory=[];
-  document.querySelectorAll('.graph-node.running').forEach(n=>n.classList.remove('running'));
-  neuralStart=simPulse=-99;
+  // Host lifecycle: the embedding page has no demo initialization.
+  visible=!document.hidden; cfg.motion=false;
+  // Install wake sources only after the gated scheduler is in place: the page
+  // must never start the demo's default HDR path before receiving a snapshot.
+  const observer=new ResizeObserver(scheduleGeometry);
+  observer.observe(shell);
+  reduced.addEventListener('change',wake);
+  document.addEventListener('visibilitychange',()=>{
+    visible=!document.hidden;
+    if(!visible){
+      if(raf)cancelAnimationFrame(raf);
+      raf=0;hostLastFrame=null;
+    }else if(snapshot&&snapshot.active!==false)wake();
+  });
   function validRect(v) {
     if (!v || ![v.x,v.y,v.w,v.h].every(Number.isFinite) || v.w<=0 || v.h<=0) return null;
     return {x:v.x,y:v.y,w:v.w,h:v.h,r:v.x+v.w,b:v.y+v.h,cx:v.x+v.w/2,cy:v.y+v.h/2};
   }
-  rect = el => snapshot ? (el ? validRect(snapshot.rects[el.matches('.graph-node') ? 'node'+el.dataset.agent : el.id]) : null) : originalRect(el);
-  mask = (el,pad=0) => { if (!snapshot) originalMask(el,pad); };
+  rect = id => validRect(snapshot?.rects?.[id]);
   function applyHostMasks(){
     maskPending=false; maskBuilds++;
     masks=(snapshot.masks||[]).map(v=>{const r=validRect(v);return r?{...r,pad:Number.isFinite(v.pad)?v.pad:0}:null;}).filter(Boolean);
@@ -203,7 +241,7 @@
   // Use real typing/view inputs, while leaving original adaptive equations intact.
   const origMotion = motionAllowed;
   motionAllowed = () => !!snapshot && snapshot.active!==false && origMotion();
-  // Focus proxy is hidden, so inject the actual native focus rectangle instead.
+  // Inject the native focus rectangle without constructing surrogate controls.
   const origFocus = updateFocusWells;
   updateFocusWells = () => {
     origFocus();
@@ -232,11 +270,18 @@
       harmonyReport={raw:result.raw,allocated:result.allocated,cap:result.globalCap,groups:result.groups,zeroRoutes:result.suppressed};
     }else{harmonyReport=null;for(const r of routes)r.harmonyGain=1;}
     originalDraw(); luxCanvas=!!(luxLive&&!gpuActive&&cfg.intensity>0&&LuxOptics.scatter(canvas,readMaskCanvas,cfg.bloom>0?luxLive:{...luxLive,near:0,far:0},dpr,effectBudget.optics)); rendered++; failure='';} catch(e) {failure=String(e);cfg.motion=false; console.error(e); } };
-  function report(){return {ok:rendered>0&&!failure,frames:rendered,error:failure,renderer:rendererLabel(),gpuFailure,performance:{requested:requestedQuality,effective:performanceState.level,halted:performanceState.halted,frameMs:frameMetrics.ms},phase:simTime,geometryBuilds,maskBuilds,harmonia:harmonyReport,morph:{enabled:morphOn(),active:morphActive.length,revision:morphRevision,retiring:routes.filter(r=>r.retired).length},lux:luxOn()?{...luxLive,canvasScattering:luxCanvas,mode:gpuActive?'GPU':'SDR'}:null,routes:routes.length,lod:effectiveScale,composition:snapshot?.compositionEnabled?{...compositionGains}:null,attention:smartPlan?{mode:smartPlan.mode,primary:smartPlan.primary,activeCount:smartPlan.activeCount}:null,semantic:semanticOn()?{activity:snapshot.semantic.activity,tint:liveTint,choreo:{...liveChoreo},width:semanticLive.width,transport:clock.transport,pulse:clock.pulse,phaseWeights:[...phaseWeights],agentGains:[...agentGains]}:null};}
+  function report(){return {optics,ok:rendered>0&&!failure,frames:rendered,error:failure,renderer:rendererLabel(),gpuFailure,performance:{requested:requestedQuality,effective:performanceState.level,halted:performanceState.halted,frameMs:frameMetrics.ms},phase:simTime,geometryBuilds,maskBuilds,harmonia:harmonyReport,morph:{enabled:morphOn(),active:morphActive.length,revision:morphRevision,retiring:routes.filter(r=>r.retired).length},lux:luxOn()?{...luxLive,canvasScattering:luxCanvas,mode:gpuActive?'GPU':'SDR'}:null,routes:routes.length,lod:effectiveScale,composition:snapshot?.compositionEnabled?{...compositionGains}:null,attention:smartPlan?{mode:smartPlan.mode,primary:smartPlan.primary,activeCount:smartPlan.activeCount}:null,semantic:semanticOn()?{activity:snapshot.semantic.activity,tint:liveTint,choreo:{...liveChoreo},width:semanticLive.width,transport:clock.transport,pulse:clock.pulse,phaseWeights:[...phaseWeights],agentGains:[...agentGains]}:null};}
   window.GFPhotonicHost = {
     update(input) {
       if(performanceState.halted)return report();
       if(!input || input.version!==1 || !input.rects || !Array.isArray(input.masks)) return {ok:false,error:'invalid geometry snapshot'};
+      const nextOptics=cleanOptics(input.optics);
+      if(input.optics!=null&&!nextOptics)return {ok:false,error:'invalid material optics'};
+      // Desktop materials always use protected SDR targets, bounded backing
+      // stores and masks, even for an older/incomplete settings snapshot.
+      if(nextOptics&&input.harmonia!==true)input={...input,harmonia:true};
+      const changed=nextOptics?.theme!==optics?.theme
+        || !!nextOptics && nextOptics.stops.some((stop,i)=>stop!==optics.stops[i]);
       const nextState=Number.isInteger(input.state)?clamp(input.state,0,6):0;
       const nextSettings=validateVisual({...input.settings,renderer:input.renderer==='canvas'?'canvas':'auto'});
       nextSettings.motion=input.motion===true;
@@ -249,14 +294,22 @@
       // Actual task state, never a demo pulse or a fake connection.
       if(nextState!==selected || first){selected=nextState;if(first){liveBehavior={...stateBehaviors[selected]};liveChoreo={...choreographyTable[selected]};liveTint=originalTint(selected);}}
       view=({forge:'chat',overview:'home',research:'research',explore:'research',intellectus:'files',deepResearch:'research',orchestrate:'orchestrate',agents:'agents',files:'files',settings:'files'})[input.view]||'chat';
-      if(sk!==settingsKey){cfg={...defaults,...nextSettings};settingsKey=sk; if(!cfg.frameBudget) resetEffectBudget();}
+      if(sk!==settingsKey||changed){
+        cfg={...defaults,...nextSettings};settingsKey=sk;
+        if(nextOptics){
+          cfg.theme=nextOptics.theme==='pearl'?'photon':'symbiotic';
+          cfg.palette='custom'; // both Canvas and WebGL read materialBands
+        }
+        if(changed){
+          // Re-entering a legacy capture restores the original panel colours.
+          if(!nextOptics)geoPending=true;
+          recolor(nextOptics);
+        }
+        if(!cfg.frameBudget)resetEffectBudget();
+      }
       if(input.pointer && Number.isFinite(input.pointer.x)&&Number.isFinite(input.pointer.y)){
         pointerField.x=input.pointer.x;pointerField.y=input.pointer.y;pointerField.active=input.pointer.active===true;
       } else pointerField.active=false;
-      // Browser focus can't be used when the layer is noninteractive. Feed the original
-      // adaptive/attention functions through a virtual activeElement, not changed math.
-      const desc=Object.getOwnPropertyDescriptor(Document.prototype,'activeElement');
-      if(desc?.configurable && !Object.hasOwn(document,'activeElement')) Object.defineProperty(document,'activeElement',{configurable:true,get:()=>snapshot?.typing?$('prompt'):smartOn()&&smartPlan&&roleRectsKeys[smartPlan.primary]?$(roleRectsKeys[smartPlan.primary]):desc.get.call(document)});
       const mk=JSON.stringify(input.masks);
       if(gk!==geometryKey){geometryKey=gk;geoPending=true;}
       else if(morphOn()&&mk!==maskKey)maskPending=true;
@@ -272,6 +325,12 @@
       wake(); return report();
     },
     report,
+    typing:()=>snapshot?.typing===true,
+    attentionArea(){
+      const id=snapshot?.typing?'composer':smartOn()&&smartPlan?roleRectsKeys[smartPlan.primary]:null;
+      return id?{id}:null;
+    },
+    atmosphere:()=>atmosphere,
     // Conservative SDR allocation for the embedded desktop compositor.
     // The standalone immutable reference retains its original HDR behavior.
     safeLdr:()=>!!snapshot?.harmonia,

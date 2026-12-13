@@ -49,7 +49,10 @@ Rectangle {
         GradientStop { position: 0.48; color: root.midTone }
         GradientStop { position: 1; color: root.baseTone }
     }
-    border.color: root.material ? root.tone(root.material.edge)
+    // Keep a palette-coloured silhouette on the reading plate even when
+    // Safe removes the inset highlights. Explicit colours still win.
+    border.color: root.readingPlate && root.glass && !root.surface.a ? themeTokens.lineStrong
+        : root.material ? root.tone(root.material.edge)
         : root.glass ? themeTokens.lineStrong : themeTokens.line
     border.width: root.flat || root.dark ? 0 : 1
 

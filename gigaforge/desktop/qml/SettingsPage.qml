@@ -101,6 +101,7 @@ Item {
     component ThemeTile: SettingsTheme {
         host: root.host
         tokens: root.tokensForSettings
+        text: root.host.themeLabel(theme)
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.preferredWidth: 1
@@ -154,6 +155,7 @@ Item {
         required property int position
         objectName: "settingsTab_" + position
         selected: root.section === position
+        shield: true
         Accessible.role: Accessible.PageTab
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -235,7 +237,7 @@ Item {
                 }
                 background: Rectangle {
                     radius: tokens.radiusControl
-                    color: providerButton.hovered ? tokens.primaryTint : tokens.rail
+                    color: Qt.tint(tokens.readingMiddle, providerButton.hovered ? tokens.primaryTint : tokens.rail)
                     border.color: providerButton.visualFocus ? tokens.primaryInk : tokens.lineStrong
                     border.width: providerButton.visualFocus ? 2 : 1
                 }
@@ -306,17 +308,17 @@ Item {
 
                 Group {
                     visible: root.section === 0
-                    title: root.tr("Цветовая тема", "Colour theme")
-                    note: root.tr("Предпросмотр", "Preview")
+                    title: root.tr("Цвет панелей и света", "Panel and light colours")
+                    note: root.host.themeLabel(bridge.appearanceTheme)
                     GridLayout {
                         Layout.fillWidth: true
                         columns: width < 515 ? 2 : 4
                         columnSpacing: 10
                         rowSpacing: 10
-                        ThemeTile { theme: "jubilee"; text: "Jubilee" }
-                        ThemeTile { theme: "graphite"; text: root.tr("Графит", "Graphite") }
-                        ThemeTile { theme: "verdant"; text: root.tr("Зелень", "Verdant") }
-                        ThemeTile { theme: "pearl"; text: root.tr("Жемчуг", "Pearl") }
+                        ThemeTile { theme: "jubilee" }
+                        ThemeTile { theme: "graphite" }
+                        ThemeTile { theme: "verdant" }
+                        ThemeTile { theme: "pearl" }
                     }
                 }
 
@@ -353,15 +355,16 @@ Item {
                         Divider {}
                         Option {
                             objectName: "settingsMotionSwitch"
-                            text: root.tr("Плавные переходы", "Motion effects")
+                            text: root.tr("Анимация интерфейса", "Interface motion")
                             checked: bridge.motionEnabled
                             onToggled: bridge.setMotionEnabled(checked)
                         }
                         Hint {
                             text: root.host.safeGraphics
-                                ? root.tr("Световые эффекты отключены в безопасном режиме.", "Safe graphics disables lighting effects.")
-                                : root.tr("Скорость и яркость фона можно изменить на вкладке «Свет».",
-                                          "Adjust background speed and brightness in Lighting.")
+                                ? root.tr("Безопасная графика приостанавливает анимацию. Цвета и яркость можно менять.",
+                                          "Safe graphics pauses motion. You can still change colours and brightness.")
+                                : root.tr("Управляет движением кнопок и фона. Чтобы остановить только фон, откройте «Свет».",
+                                          "Controls motion in buttons and the background. To pause only the background, use Lighting.")
                         }
                     }
 

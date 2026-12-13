@@ -8,6 +8,7 @@ Item {
     objectName: "livingField"
 
     property string themeName: "pearl"
+    property var beamPalette: []
     property bool motionEnabled: true
     property bool active: true
     property var visualSettings: ({})
@@ -24,7 +25,10 @@ Item {
     property string referenceFailure: ""
     readonly property bool safeGraphics: setting("safeGraphics", false) === true
     readonly property bool conservativeGraphics: safeGraphics || referenceFailure.length > 0
-    readonly property bool referenceRequested: themeName === "jubilee" && !safeGraphics && Number(setting("intensity", 100)) > 0
+    // A material change is a paint update, not a renderer change. In particular
+    // switching dark/light must not tear down the WebEngine profile or its clock.
+    readonly property bool knownMaterial: ["jubilee", "graphite", "verdant", "pearl"].indexOf(themeName) >= 0
+    readonly property bool referenceRequested: knownMaterial && !safeGraphics && Number(setting("intensity", 100)) > 0
         && ["auto", "reference", "reference-canvas"].indexOf(String(setting("renderer", "auto"))) >= 0
     readonly property bool useReferenceField: referenceLoader.status === Loader.Ready
         && referenceLoader.item && referenceLoader.item.usable && !referenceLoader.item.failed
@@ -89,7 +93,20 @@ Item {
     }
     readonly property int sceneInteractionCount: interactions.length
 
-    readonly property var resolvedPalette: JubileeReference.paletteFor(visualSettings)
+    // Accept only the five opaque sRGB stops supplied by the native shell.
+    // Isolated/legacy fields without a material retain their own visual profile.
+    readonly property var materialOptics: {
+        if (!knownMaterial || !Array.isArray(beamPalette) || beamPalette.length !== 5)
+            return null
+        const stops = []
+        for (const stop of beamPalette) {
+            if (typeof stop !== "string" || !/^#[0-9a-fA-F]{6}$/.test(stop)) return null
+            stops.push(stop)
+        }
+        return {theme: themeName, stops: stops}
+    }
+    readonly property var resolvedPalette: materialOptics ? materialOptics.stops
+        : JubileeReference.paletteFor(visualSettings)
     readonly property color energyColor: Qt.color(String(resolvedPalette[0]))
     readonly property color secondaryEnergyColor: Qt.color(String(
         resolvedPalette[Math.round((resolvedPalette.length - 1) * 1 / 4)]))
@@ -275,7 +292,10 @@ Item {
     function sceneItemRect(name) {
         const revision = sceneGeometryRevision
         const item = sceneTargets[name]
-        if (!item || !item.visible || item.width <= 0 || item.height <= 0)
+        // mapToItem() alone does not subscribe a binding to x/y. In recovery
+        // there is no geometry poll, so track position as well as size here.
+        if (!item || !item.visible || item.width <= 0 || item.height <= 0
+                || !Number.isFinite(item.x) || !Number.isFinite(item.y))
             return null
         const topLeft = item.mapToItem(root, 0, 0)
         const bottomRight = item.mapToItem(root, item.width, item.height)
@@ -523,10 +543,15 @@ Item {
         if (Math.abs(first[0] - last[0]) + Math.abs(first[1] - last[1]) < 1)
             return fallback
         const gradient = ctx.createLinearGradient(first[0], first[1], last[0], last[1])
-        const shift = Math.abs(seed) % resolvedPalette.length
+        // A cut-off bright end poking out from under an opaque plate reads
+        // like a stray stroke. Fade both tips and align material hue order
+        // with the vector contours instead of rotating each route separately.
+        const shift = materialOptics ? 0 : Math.abs(seed) % resolvedPalette.length
+        gradient.addColorStop(0, "transparent")
         for (let i = 0; i < resolvedPalette.length; i++)
-            gradient.addColorStop(i / (resolvedPalette.length - 1),
+            gradient.addColorStop(0.08 + 0.84 * i / (resolvedPalette.length - 1),
                 String(resolvedPalette[(i + shift) % resolvedPalette.length]))
+        gradient.addColorStop(1, "transparent")
         return gradient
     }
 
@@ -1179,7 +1204,7 @@ Item {
         const focusRect = sceneFocusRect()
         const state = ({dormant:0,awake:0,thinking:1,exploring:2,executing:3,verifying:4,completed:5,attention:6})[organismState]
         return {version:1,rects:rects,masks:masks,colors:colors,marks:marks,
-            settings:JubileeReference.sanitizeVisual(visualSettings),
+            optics:materialOptics, settings:JubileeReference.sanitizeVisual(visualSettings),
             renderer:setting("renderer","auto")==="reference-canvas"?"canvas":"auto",
             state:state===undefined?0:state,view:workMode,typing:typing,reading:reading,smartComposition:setting("smartComposition",false),spatialMorph:setting("spatialMorph",false),luxOptics:setting("luxOptics",false),harmonia:setting("harmonia",false),
             semantic:{activity:semanticActivity.activity || "neutral",family:semanticActivity.family || "neutral",mode:semanticActivity.mode || "",parallel:!!semanticActivity.parallel}, activeAgents:activeAgents, semanticEnabled:setting("semanticChoreography",true), compositionEnabled:setting("aureaComposition",false),
@@ -1200,7 +1225,7 @@ Item {
     readonly property string nativeRendererName: useGpuField ? "Qt Quick GPU · QSB"
         : hardwareRendering && setting("renderer", "auto") !== "canvas"
             ? "Canvas 2D · QSB fallback" : "Canvas 2D"
-    readonly property string referenceStatus: themeName !== "jubilee" ? "inactive-theme"
+    readonly property string referenceStatus: !knownMaterial ? "inactive-theme"
         : safeGraphics ? "safe-graphics"
         : Number(setting("intensity", 100)) <= 0 ? "light-off"
         : !referenceRequested ? "native-selected"

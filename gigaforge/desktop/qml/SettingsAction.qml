@@ -9,6 +9,9 @@ Button {
     property bool selected: false
     property bool prominent: false
     property color accent: tokens.primaryInk
+    // Tabs sit directly on the moving field; their selected tint alone
+    // cannot shield small text. Actions on a card already have a plate.
+    property bool shield: false
     readonly property bool animate: host && !host.safeGraphics && bridge.motionEnabled
     readonly property color tint: Qt.rgba(accent.r, accent.g, accent.b, tokens.light ? 0.10 : 0.14)
     hoverEnabled: true
@@ -26,10 +29,11 @@ Button {
     }
     background: Rectangle {
         radius: control.tokens.radiusControl
-        color: !control.enabled ? control.tokens.surface
+        readonly property color fill: !control.enabled ? control.tokens.surface
              : control.prominent ? (control.tokens.light ? control.tokens.primaryDeep : control.tokens.primary)
              : control.selected || control.down ? control.tint
              : control.hovered ? control.tokens.surface3 : control.tokens.surface2
+        color: control.shield ? Qt.tint(control.tokens.readingMiddle, fill) : fill
         border.color: control.visualFocus ? control.tokens.ink
                     : control.selected || control.hovered ? control.accent : control.tokens.line
         border.width: control.visualFocus ? 2 : 1

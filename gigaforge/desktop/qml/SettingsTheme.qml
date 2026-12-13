@@ -2,8 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-// Native swatch miniature, not a second live renderer. Its four colours
-// come from the same material tokens as the workspace it selects.
+// The same material and static ribbon as the workspace this swatch selects.
 Button {
     id: tile
     required property var host
@@ -52,36 +51,17 @@ Button {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0; color: Qt.tint(sample.field, sample.primaryTint) }
                 GradientStop { position: 0.5; color: sample.field2 }
-                GradientStop { position: 1; color: Qt.tint(sample.field, Qt.rgba(sample.lilac.r, sample.lilac.g, sample.lilac.b, 0.2)) }
+                GradientStop { position: 1; color: Qt.tint(sample.field, Qt.rgba(sample.rimEnd.r, sample.rimEnd.g, sample.rimEnd.b, 0.2)) }
             }
-            // Paint only on exposure/resize, never on a frame timer.
-            Canvas {
-                id: rays
+            Loader {
+                objectName: "settingsThemeBeam_" + tile.theme
                 anchors.fill: parent
                 anchors.margins: 2
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onVisibleChanged: if (visible) requestPaint()
-                onPaint: {
-                    if (width <= 0 || height <= 0) return
-                    const ctx = getContext("2d")
-                    ctx.reset()
-                    const ramp = ctx.createLinearGradient(0, 0, width, 0)
-                    ramp.addColorStop(0, sample.primary.toString())
-                    ramp.addColorStop(0.35, (sample.verdantTheme ? sample.amber : sample.mint).toString())
-                    ramp.addColorStop(0.65, (sample.verdantTheme ? sample.primary : sample.cobalt).toString())
-                    ramp.addColorStop(1, (sample.jubileeTheme ? sample.lilac : sample.aqua).toString())
-                    ctx.strokeStyle = ramp
-                    for (let k = -5; k <= 5; ++k) {
-                        const t = k / 5
-                        ctx.beginPath()
-                        ctx.moveTo(0, height * (0.4 + t * 0.15))
-                        ctx.bezierCurveTo(width * 0.33, height * (1.35 - t * 0.1),
-                            width * 0.72, height * (-0.5 - t * 0.3), width, height * (0.57 + t * 0.22))
-                        ctx.lineWidth = k === 0 ? 2 : 1
-                        ctx.globalAlpha = k === 0 ? 0.92 : 0.42
-                        ctx.stroke()
-                    }
+                active: tile.visible
+                sourceComponent: PrismSeam {
+                    beamPalette: sample.beamPalette
+                    phase: 0
+                    intensity: 1.15
                 }
             }
             Rectangle {

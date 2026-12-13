@@ -122,11 +122,30 @@ def _launch():
         assert window.property("safeGraphics") == recovery
         field = item("livingField")
         assert item("referencePhotonicLoader").parentItem() == field
+
+        def welcome_geometry():
+            return {
+                name: (item(name).mapToScene(QPointF()), item(name).width(), item(name).height())
+                for name in ("starterSignature", "starterHint", "forgeStarterGrid",
+                             "chatTranscript", "taskComposerPanel", "composerSendButton")
+            }
+
+        geometry = welcome_geometry()
+        palette = field.property("resolvedPalette").toVariant()
+        assert item("starterSignature").isVisible()
         key(Qt.Key_F12, Qt.ControlModifier | Qt.ShiftModifier)
         key(Qt.Key_F12, Qt.ControlModifier | Qt.ShiftModifier)
         assert window.property("safeGraphics")
         assert field.property("referenceStatus") == "safe-graphics"
         QTest.qWait(600)
+        assert field.property("resolvedPalette").toVariant() == palette
+        assert not field.property("useGpuField") and not field.property("useReferenceField")
+        assert not window.property("graphicsMoving") and not window.property("shellMotion")
+        assert item("starterSignature").isVisible() and welcome_geometry() == geometry
+        ribbon = item("prismWelcomeLoader")
+        assert ribbon.property("active") and ribbon.childItems()[0].property("phase") == 0
+        assert ribbon.childItems()[0].property("beamPalette").toVariant() == palette
+        assert ribbon.mapToScene(QPointF(0, ribbon.height())).y() < item("chatWelcomeHero").mapToScene(QPointF()).y()
         settings.sync()
         assert settings.value("Jubilee/values")["safeGraphics"] == (not recovery)
         graph = item("forgeAgentNetwork")

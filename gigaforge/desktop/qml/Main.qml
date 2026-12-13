@@ -19,7 +19,7 @@ ApplicationWindow {
     height: 980
     minimumWidth: 1024
     minimumHeight: 740
-    title: "GigaForge · Jubilee"
+    title: "GigaForge"
 
     // Explicit developer capture of the actual application scene (no auto capture).
     // Call with an absolute writable path from the host or QML debugger.
@@ -77,10 +77,12 @@ ApplicationWindow {
     readonly property string draftLifetime: tr(
         "Черновики удалятся при закрытии окна, смене проекта или сервера.",
         "Drafts are cleared when you close the window or change project or server.")
-    readonly property string jubileeDesignRevision: "Unified / 3 · Stable workspace"
     readonly property bool safeGraphics: jubileeVisualSettings.safeGraphics === true
+    // Turning off background animation must not change how buttons, the
+    // navigation rail or the starter cards respond. Safe and global motion
+    // preferences still take precedence over both groups.
     readonly property bool shellMotion: !safeGraphics && bridge.motionEnabled
-        && jubileeVisualSettings.motion !== false
+    readonly property bool graphicsMoving: ambientBackdrop.fieldAnimating
     readonly property bool sculptedAnatomy: bridge.appearanceTheme === "jubilee"
         && jubileeVisualSettings.sculptedAnatomy === true
     readonly property bool semanticColorEnabled: bridge.appearanceTheme === "jubilee"
@@ -1321,6 +1323,12 @@ ApplicationWindow {
         return window.tr("Отчёт задачи сохранён", "Task report recorded")
     }
 
+    function themeLabel(name) {
+        return name === "pearl" ? tr("Жемчуг", "Pearl")
+            : name === "graphite" ? tr("Графит", "Graphite")
+            : name === "verdant" ? tr("Зелень", "Verdant") : "Jubilee"
+    }
+
     function cycleAppearanceTheme() {
         const themes = ["pearl", "graphite", "verdant", "jubilee"]
         const current = themes.indexOf(bridge.appearanceTheme)
@@ -1560,6 +1568,7 @@ ApplicationWindow {
         secondaryEnergyColor: window.organismSecondary
         prismStart: themeTokens.rimStart
         prismEnd: themeTokens.rimEnd
+        beamPalette: themeTokens.beamPalette
         railWidth: chatHistoryPanel.width
         motionEnabled: bridge.motionEnabled
         visualSettings: window.jubileeVisualSettings
@@ -1889,21 +1898,10 @@ ApplicationWindow {
                 }
                 Button {
                     objectName: "appearanceCycleButton"
-                    Accessible.name: bridge.appearanceTheme === "pearl"
-                        ? window.tr("Жемчужная тема · нажмите, чтобы сменить", "Pearl theme · click to change")
-                        : bridge.appearanceTheme === "graphite"
-                            ? window.tr("Графитовая тема · нажмите, чтобы сменить", "Graphite theme · click to change")
-                            : bridge.appearanceTheme === "verdant"
-                                ? window.tr("Тема живой зелени · нажмите, чтобы сменить", "Verdant theme · click to change")
-                                : window.tr("Тема Jubilee · нажмите, чтобы сменить", "Jubilee theme · click to change")
+                    Accessible.name: window.tr("Сменить тему. Сейчас: ", "Change theme. Current: ")
+                        + window.themeLabel(bridge.appearanceTheme)
                     ToolTip.visible: hovered
-                    ToolTip.text: bridge.appearanceTheme === "pearl"
-                        ? window.tr("Жемчужная тема", "Pearl theme")
-                        : bridge.appearanceTheme === "graphite"
-                            ? window.tr("Графитовая тема", "Graphite theme")
-                            : bridge.appearanceTheme === "verdant"
-                                ? window.tr("Тема живой зелени", "Verdant theme")
-                                : window.tr("Тема Jubilee", "Jubilee theme")
+                    ToolTip.text: Accessible.name
                     onClicked: window.cycleAppearanceTheme()
                     Layout.preferredWidth: 32
                     Layout.preferredHeight: 32
@@ -1917,9 +1915,11 @@ ApplicationWindow {
                             border.color: themeTokens.lineStrong
                             border.width: 1
                             gradient: Gradient {
-                                GradientStop { position: 0; color: themeTokens.rimStart }
-                                GradientStop { position: 0.5; color: themeTokens.composerStart }
-                                GradientStop { position: 1; color: themeTokens.rimEnd }
+                                GradientStop { position: 0; color: themeTokens.beamPalette[0] }
+                                GradientStop { position: 0.25; color: themeTokens.beamPalette[1] }
+                                GradientStop { position: 0.5; color: themeTokens.beamPalette[2] }
+                                GradientStop { position: 0.75; color: themeTokens.beamPalette[3] }
+                                GradientStop { position: 1; color: themeTokens.beamPalette[4] }
                             }
                         }
                     }
@@ -2462,8 +2462,10 @@ ApplicationWindow {
                     : window.tr("Упростить графику", "Use safe graphics") + "   Ctrl+Shift+F12"
                 enabled: !window.safeGraphics
                 Layout.preferredHeight: 22
-                Accessible.description: window.tr("Отключить световые эффекты. Вернуть их можно в настройках.",
-                                                 "Disable lighting effects. Restore them in Settings.")
+                Accessible.description: window.graphicsForced
+                    ? window.tr("Безопасная графика только для этого запуска.", "Safe graphics for this launch only.")
+                    : window.tr("Статичный фон без смены темы. Управление: Настройки → Свет.",
+                                "Static background, same theme. Change it in Settings → Lighting.")
                 ToolTip.visible: hovered || visualFocus
                 ToolTip.text: Accessible.description
                 onClicked: window.enableSafeGraphics()

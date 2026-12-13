@@ -12,7 +12,7 @@ QtObject {
     readonly property bool graphiteTheme: themeName === "graphite" || jubileeTheme
     readonly property bool verdantTheme: themeName === "verdant"
 
-    // Four materials: pearl glass, graphite, verdant, and the Jubilee reference.
+    // Four palettes for one shell, independent of the current light renderer.
     readonly property color field: light ? "#E7EFF3" : jubileeTheme ? "#030B14" : graphiteTheme ? "#070B12" : "#08201D"
     readonly property color field2: light ? "#DCE7EC" : jubileeTheme ? "#06111B" : graphiteTheme ? "#0E1520" : "#041815"
     readonly property color surface: light ? "#D7F3F8F7" : jubileeTheme ? "#AD091A27" : graphiteTheme ? "#66151E2B" : "#1896D4B5"
@@ -129,6 +129,13 @@ QtObject {
     readonly property color rimEnd: light ? "#7784DF" : jubileeTheme ? "#9E9BFF" : graphiteTheme ? "#CFABFF" : "#FFCB6D"
     readonly property color newChatStart: light ? "#0F6E76" : jubileeTheme ? "#5FF3D1" : graphiteTheme ? "#BDDCFF" : "#6BE4B4"
     readonly property color newChatEnd: light ? "#304F97" : jubileeTheme ? "#74B6F9" : graphiteTheme ? "#B9AAFA" : "#E6CF80"
+
+    // A single, serializable colour ramp for the native ribbons, optional
+    // background renderer and swatches. Keep the two ends on the glass rim.
+    readonly property var beamPalette: (light ? [rimStart, primary, aqua, cobalt, rimEnd]
+        : jubileeTheme ? [rimStart, primary, mint, cobalt, rimEnd]
+        : graphiteTheme ? [rimStart, cobalt, cobaltInk, lilac, rimEnd]
+        : [rimStart, primary, mint, amber, rimEnd]).map(function(c) { return c.toString() })
 
     readonly property color kineticSendStart: light ? "#2853A8" : "#75E7FF"
     readonly property color kineticSendMiddle: light ? "#414BA9" : "#849BFF"

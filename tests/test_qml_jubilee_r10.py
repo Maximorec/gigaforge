@@ -84,7 +84,33 @@ Window {{
                     invalid.push(preset.name + ": out-of-range " + key)
             }}
         }}
+        const current = field.visualSettings
+        const stops = ["#EE2244", "#123456", "#ffae01", "#3555cc", "#feed80"]
+        field.beamPalette = stops
+        const materials = []
+        for (const name of ["graphite", "verdant", "pearl", "jubilee"]) {{
+            field.themeName = name
+            const optics = field.photonicSnapshot().optics
+            const requested = field.referenceRequested
+            const nativePalette = field.resolvedPalette
+            field.visualSettings = Object.assign({{}}, current, {{ safeGraphics: true }})
+            const safe = !field.referenceRequested && field.referenceStatus === "safe-graphics"
+                && !field.useReferenceField && !field.shouldAnimate
+                && field.photonicSnapshot().optics.theme === name
+            field.visualSettings = Object.assign({{}}, current, {{ intensity: 0 }})
+            const off = !field.referenceRequested && field.referenceStatus === "light-off"
+            field.visualSettings = current
+            materials.push({{name, optics, nativePalette, requested, safe, off}})
+        }}
+        field.themeName = "unrecognized"
+        const rejectedTheme = !field.referenceRequested && !field.photonicSnapshot().optics
+        field.themeName = "jubilee"
+        field.beamPalette = stops.slice(0, 4).concat(["url(ignored)"])
+        const rejectedColour = !field.photonicSnapshot().optics
+            && field.resolvedPalette[0] === Reference.paletteFor(current)[0]
+        field.beamPalette = []
         win.reportJson = JSON.stringify({{
+            materials, rejectedTheme, rejectedColour,
             hits: field.routeGeometryHits,
             misses: field.routeGeometryMisses,
             size: field.routeGeometryCacheSize,
@@ -186,3 +212,15 @@ def test_legacy_settings_activate_unified_design(tmp_path: Path) -> None:
     assert report["unified"]["sculptedAnatomy"] is True
     assert report["unified"]["materialDesign"] is True
     assert report["unified"]["motion"] is False
+
+
+def test_material_change_reuses_optics_and_safe_light_gates(tmp_path: Path) -> None:
+    report = _run_qml_probe(tmp_path)
+    assert report["photo"]["optics"] is None  # standalone, pre-material profile
+    assert report["rejectedTheme"] and report["rejectedColour"]
+    stops = ["#EE2244", "#123456", "#ffae01", "#3555cc", "#feed80"]
+    assert {row["name"] for row in report["materials"]} == {"graphite", "verdant", "pearl", "jubilee"}
+    for row in report["materials"]:
+        assert row["optics"] == {"theme": row["name"], "stops": stops}
+        assert row["nativePalette"] == stops
+        assert row["requested"] and row["safe"] and row["off"]

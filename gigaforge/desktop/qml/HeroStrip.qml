@@ -29,7 +29,8 @@ Item {
     readonly property bool showPhases: width >= 995 && host.height >= 830
     readonly property real inset: Math.round((compact ? 12 : 18) * densityScale)
     readonly property real barHeight: showPhases ? 36 : 0
-    readonly property bool materialEnabled: host.materialDesign === true && !host.safeGraphics
+    // The base plate is a native gradient, not part of the light engine.
+    readonly property bool materialEnabled: host.materialDesign === true
     readonly property var material: Materia.surface("overview", 0)
     function mc(c) { return Qt.rgba(c[0], c[1], c[2], c[3]) }
 

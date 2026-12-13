@@ -4,7 +4,7 @@ const fs=require("node:fs"),path=require("node:path");
 const ui=path.join(__dirname,"../gigaforge/desktop/qml/photonic");
 const budget=require(path.join(ui,"host-budget.js"));
 const adapter=fs.readFileSync(path.join(ui,"host-adapter.js"),"utf8");
-const wrapper=adapter.slice(adapter.indexOf("  const originalDraw = draw;"),adapter.indexOf("  const css ="));
+const wrapper=adapter.slice(adapter.indexOf("  const originalDraw = draw;"),adapter.indexOf("  // Host lifecycle:"));
 const create=new Function("JubileeBudget",`
 let calls=0, queued=0, nowMs=0, raf=0,last=0;
 let snapshot={active:true},visible=true,dirty=true,geoPending=false,gpuFailure="",failure="";

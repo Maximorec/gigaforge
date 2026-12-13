@@ -32,6 +32,24 @@ Flickable {
             Math.max(y + item.height + 8 - height, Math.min(y - 8, contentY))))
     }
 
+    // Only use the empty band above the welcome row. Never insert an item
+    // into the layout or draw behind the templates, text or transcript.
+    Loader {
+        objectName: "prismWelcomeLoader"
+        x: body.x
+        width: body.width
+        height: Math.max(0, Math.min(96, body.y - 12, width * 0.13))
+        y: Math.round(body.y - height - Math.min(16, (body.y - height) / 2))
+        active: root.visible && root.host.chatSurface && height >= 26 && width >= 340
+            && root.host.jubileeVisualSettings.intensity > 0
+        sourceComponent: PrismSeam {
+            beamPalette: root.tokens.beamPalette
+            phase: root.interactiveMotion && root.host.jubileeVisualSettings.motion !== false
+                ? root.host.jubileeFieldPhase : 0
+            intensity: root.host.jubileeVisualSettings.intensity / 100 * (root.host.hasDraft ? 0.55 : 0.98)
+        }
+    }
+
     ColumnLayout {
         id: body
         width: Math.min(root.host.chatSurface ? 850 : 780,
@@ -46,7 +64,8 @@ Flickable {
             // A four-facet signature echoes the four templates. It is
             // static at rest; changes are finite native item transforms.
             Item {
-                visible: root.host.chatSurface && !root.compact && body.width >= 580 && !root.host.safeGraphics
+                objectName: "starterSignature"
+                visible: root.host.chatSurface && !root.compact && body.width >= 580
                 Layout.preferredWidth: 62
                 Layout.preferredHeight: 62
                 Layout.rightMargin: 5
